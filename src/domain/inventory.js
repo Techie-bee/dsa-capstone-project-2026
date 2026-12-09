@@ -323,3 +323,79 @@ export function joinWaitlist(store, tierId, attendeeId) {
 
   return entry;
 }
+
+export function publishEvent(store, eventId) {
+  validateStore(store);
+
+  const event = store.events.get(eventId);
+
+  if (!event) {
+    throw new DomainError("Event not found", "NOT_FOUND");
+  }
+
+  const eventTiers = [...store.tiers.values()].filter(
+    (tier) => tier.eventId === eventId
+  );
+
+  if (eventTiers.length === 0) {
+    throw new DomainError(
+      "An event must have at least one ticket tier before publishing",
+      "INVALID_STATE"
+    );
+  }
+
+  event.status = "published";
+
+  return event;
+}
+
+export function unpublishEvent(store, eventId) {
+  validateStore(store);
+
+  const event = store.events.get(eventId);
+
+  if (!event) {
+    throw new DomainError("Event not found", "NOT_FOUND");
+  }
+
+  event.status = "draft";
+
+  return event;
+}
+
+export function listEventSummaries(
+  store,
+  { publishedOnly = true } = {}
+) {
+  validateStore(store);
+
+  const summaries = [];
+
+  for (const event of store.events.values()) {
+    if (publishedOnly && event.status !== "published") {
+      continue;
+    }
+
+    const tiers = [...store.tiers.values()]
+      .filter((tier) => tier.eventId === event.id)
+      .map((tier) => ({ ...tier }));
+
+    const cheapestPriceCents = tiers.length > 0
+      ? Math.min(...tiers.map((tier) => tier.priceCents))
+      : null;
+
+    const seatsLeft = tiers.reduce(
+      (total, tier) => total + tier.seatsLeft,
+      0
+    );
+
+    summaries.push({
+      ...event,
+      tiers,
+      cheapestPriceCents,
+      seatsLeft
+    });
+  }
+
+  return summaries;
+}

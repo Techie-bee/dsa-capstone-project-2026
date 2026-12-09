@@ -8,7 +8,10 @@ import {
   bookTickets,
   cancelBooking,
   findBookingByReference,
-  joinWaitlist
+  joinWaitlist,
+  publishEvent,
+  unpublishEvent,
+  listEventSummaries
 } from "../src/domain/inventory.js";
 
 import { DomainError } from "../src/domain/errors.js";
@@ -420,4 +423,154 @@ test("joinWaitlist rejects an invalid store", () => {
     () => joinWaitlist(null, "tier-001", "attendee-001"),
     (error) => error.code === "VALIDATION"
   );
+});
+
+test("publishEvent publishes an event with a ticket tier", () => {
+  const { store, event } = createTestSetup();
+
+  const publishedEvent = publishEvent(store, event.id);
+
+  assert.equal(publishedEvent.status, "published");
+
+  const publicEvents = listEventSummaries(store);
+
+  assert.equal(publicEvents.length, 1);
+  assert.equal(publicEvents[0].id, event.id);
+});
+
+test("unpublishEvent hides an event from the public list", () => {
+  const { store, event } = createTestSetup();
+
+  publishEvent(store, event.id);
+  const unpublishedEvent = unpublishEvent(store, event.id);
+
+  assert.equal(unpublishedEvent.status, "draft");
+  assert.equal(listEventSummaries(store).length, 0);
+});
+
+test("publishEvent rejects an event without ticket tiers", () => {
+  const store = createStore();
+
+  const event = createEvent(store, {
+    title: "Tech Conference",
+    city: "Lagos",
+    venue: "Eko Hotel",
+    date: "2027-06-15"
+  });
+
+  assert.throws(
+    () => publishEvent(store, event.id),
+    (error) => error instanceof DomainError &&
+      error.code === "INVALID_STATE"
+  );
+
+  assert.equal(event.status, "draft");
+  assert.equal(listEventSummaries(store).length, 0);
+});
+
+test("bookTickets sells 2 tickets from a published event with 3 seats", () => {
+  const { store, event, tier } = createTestSetup(3);
+
+  publishEvent(store, event.id);
+
+  const booking = bookTickets(store, {
+    tierId: tier.id,
+    attendeeId: "attendee-001",
+    quantity: 2
+  });
+
+  assert.equal(booking.status, "pending");
+  assert.equal(booking.quantity, 2);
+  assert.equal(booking.totalCents, 1000000);
+  assert.equal(tier.sold, 2);
+  assert.equal(tier.seatsLeft, 1);
+});
+
+test("bookTickets rejects booking 2 tickets when only 1 remains", () => {
+  const { store, event, tier } = createTestSetup(3);
+
+  publishEvent(store, event.id);
+
+  bookTickets(store, {
+    tierId: tier.id,
+    attendeeId: "attendee-001",
+    quantity: 2
+  });
+
+  assert.throws(
+    () => bookTickets(store, {
+      tierId: tier.id,
+      attendeeId: "attendee-002",
+      quantity: 2
+    }),
+    (error) => error.code === "SOLD_OUT"
+  );
+
+  assert.equal(tier.sold, 2);
+  assert.equal(tier.seatsLeft, 1);
+  assert.equal(store.bookings.size, 1);
+});
+
+test("bookTickets rejects a negative quantity", () => {
+  const { store, tier } = createTestSetup();
+
+  assert.throws(
+    () => bookTickets(store, {
+      tierId: tier.id,
+      attendeeId: "attendee-001",
+      quantity: -1
+    }),
+    (error) => error.code === "VALIDATION"
+  );
+
+  assert.equal(tier.sold, 0);
+  assert.equal(tier.seatsLeft, 10);
+  assert.equal(store.bookings.size, 0);
+});
+
+test("bookTickets rejects a fractional quantity", () => {
+  const { store, tier } = createTestSetup();
+
+  assert.throws(
+    () => bookTickets(store, {
+      tierId: tier.id,
+      attendeeId: "attendee-001",
+      quantity: 1.5
+    }),
+    (error) => error.code === "VALIDATION"
+  );
+
+  assert.equal(tier.sold, 0);
+  assert.equal(tier.seatsLeft, 10);
+  assert.equal(store.bookings.size, 0);
+});
+
+test("addTier rejects a capacity of zero", () => {
+  const { store, event } = createTestSetup();
+
+  assert.throws(
+    () => addTier(store, event.id, {
+      name: "VIP",
+      priceCents: 500000,
+      capacity: 0
+    }),
+    (error) => error.code === "VALIDATION"
+  );
+
+  assert.equal(store.tiers.size, 1);
+});
+
+test("addTier rejects a fractional capacity", () => {
+  const { store, event } = createTestSetup();
+
+  assert.throws(
+    () => addTier(store, event.id, {
+      name: "VIP",
+      priceCents: 500000,
+      capacity: 10.5
+    }),
+    (error) => error.code === "VALIDATION"
+  );
+
+  assert.equal(store.tiers.size, 1);
 });

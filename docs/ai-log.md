@@ -18,3 +18,10 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Help me verify the completed Build 1 implementation, investigate failing automated tests, and confirm that the demo and benchmark meet the acceptance requirements.
 - **What came back:** Step-by-step debugging guidance, corrections to the inventory functions, explanations of the test failures, and guidance on verifying the demo and lookup benchmark.
 - **What was wrong (or "nothing"):** Three tests initially failed because `addTier()` did not check for an unknown event and booking records did not retain their `tierId`. Both issues were corrected. All 38 automated tests subsequently passed, and both the demo and benchmark ran successfully.
+
+## Build 2
+
+### Prompt 1: Build 2 implementation and testing
+- **What I asked:** Help me implement Build 2 using the requirements in `docs/build-2.md`, including stable merge sort, event publishing, searching, filtering, sorting, and automated tests.
+- **What came back:** Guidance and JavaScript implementations for the sorting, event publishing, and event search functions, together with tests for the required behaviours.
+- **What was wrong (or "nothing"):** Some test cases were initially placed in the wrong test file. They were moved to `test/inventory.test.js`. After correction, all 72 tests passed.
