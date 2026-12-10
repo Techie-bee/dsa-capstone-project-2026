@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 
 import { Router } from "./router.js";
 
+import { createMemoryRepository } from "../repositories/memory.js";
+import { createEventService } from "../services/eventService.js";
+import { createBookingService } from "../services/bookingService.js";
+import { createMockPaymentGateway } from "../lib/mockPaymentGateway.js";
+
 const DEFAULT_PUBLIC_DIR = fileURLToPath(
   new URL("../../public/", import.meta.url)
 );
@@ -44,6 +49,23 @@ function sendError(response, status, code, message) {
   });
 }
 
+function getErrorStatus(code) {
+  const statusCodes = {
+    VALIDATION: 400,
+    INVALID_JSON: 400,
+    UNAUTHENTICATED: 401,
+    PAYMENT_DECLINED: 402,
+    FORBIDDEN: 403,
+    NOT_FOUND: 404,
+    PAYLOAD_TOO_LARGE: 413,
+    SOLD_OUT: 409,
+    INVALID_STATE: 409,
+    INVALID_TRANSITION: 409
+  };
+
+  return statusCodes[code] || 500;
+}
+
 async function readJsonBody(request) {
   let body = "";
 
@@ -72,13 +94,127 @@ async function readJsonBody(request) {
   }
 }
 
-function createRouter() {
+function createRouter(eventService, bookingService) {
   const router = new Router();
 
   router.get("/health", (request, response) => {
     sendJson(response, 200, {
       status: "ok"
     });
+  });
+
+  // Create an event.
+  router.post("/api/events", async (request, response) => {
+    const event = await eventService.create(
+      request.headers["x-user-id"],
+      request.body
+    );
+
+    sendJson(response, 201, event);
+  });
+
+  // Add a ticket tier to an event.
+  router.post("/api/events/:id/tiers", async (request, response, params) => {
+    const tier = await eventService.addTicketTier(
+      request.headers["x-user-id"],
+      params.id,
+      request.body
+    );
+
+    sendJson(response, 201, tier);
+  });
+
+  // Publish an event.
+  router.post("/api/events/:id/publish", async (request, response, params) => {
+    const event = await eventService.publish(
+      request.headers["x-user-id"],
+      params.id
+    );
+
+    sendJson(response, 200, event);
+  });
+
+  // Unpublish an event.
+  router.post("/api/events/:id/unpublish", async (request, response, params) => {
+    const event = await eventService.unpublish(
+      request.headers["x-user-id"],
+      params.id
+    );
+
+    sendJson(response, 200, event);
+  });
+
+  // Search published events.
+  router.get("/api/events", async (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+
+    const criteria = {
+      q: url.searchParams.get("q") || undefined,
+      city: url.searchParams.get("city") || undefined,
+      from: url.searchParams.get("from") || undefined,
+      to: url.searchParams.get("to") || undefined,
+      maxPriceCents: url.searchParams.has("maxPriceCents")
+        ? Number(url.searchParams.get("maxPriceCents"))
+        : undefined,
+      onlyAvailable: url.searchParams.get("onlyAvailable") === "true"
+    };
+
+    const sortBy = url.searchParams.get("sort") || "date";
+
+    const events = await eventService.search(criteria, sortBy);
+
+    sendJson(response, 200, { events });
+  });
+
+  // Get one event and its ticket tiers.
+  router.get("/api/events/:id", async (request, response, params) => {
+    const event = await eventService.getById(
+      params.id,
+      request.headers["x-user-id"]
+    );
+
+    sendJson(response, 200, event);
+  });
+
+  // Create a booking.
+  router.post("/api/bookings", async (request, response) => {
+    const booking = await bookingService.create(
+      request.headers["x-user-id"],
+      request.body
+    );
+
+    sendJson(response, 201, booking);
+  });
+
+  // Get a booking by its reference.
+  router.get("/api/bookings/:reference", async (request, response, params) => {
+    const booking = await bookingService.getByReference(
+      request.headers["x-user-id"],
+      params.reference
+    );
+
+    sendJson(response, 200, booking);
+  });
+
+  // Pay for a booking.
+  router.post("/api/bookings/:reference/pay", async (request, response, params) => {
+    const booking = await bookingService.pay(
+      request.headers["x-user-id"],
+      params.reference,
+      request.body?.paymentToken
+    );
+
+    sendJson(response, 200, booking);
+  });
+
+  // Cancel an unpaid booking.
+  router.post("/api/bookings/:reference/cancel", async (request, response, params) => {
+    const booking = await bookingService.cancel(
+      request.headers["x-user-id"],
+      params.reference
+    );
+
+    sendJson(response, 200, booking);
   });
 
   return router;
@@ -152,7 +288,19 @@ async function serveStaticFile(request, response, publicDir) {
 }
 
 export function createApp(options = {}) {
-  const router = createRouter();
+  const repository = options.repository || createMemoryRepository();
+
+  const paymentGateway =
+    options.paymentGateway || createMockPaymentGateway();
+
+  const eventService = createEventService(repository);
+
+  const bookingService = createBookingService(
+    repository,
+    paymentGateway
+  );
+
+  const router = createRouter(eventService, bookingService);
 
   const publicDir = resolve(
     options.publicDir || DEFAULT_PUBLIC_DIR
@@ -190,8 +338,8 @@ export function createApp(options = {}) {
         return;
       }
 
-      const status = error.status || 500;
       const code = error.code || "INTERNAL_SERVER_ERROR";
+      const status = error.status || getErrorStatus(code);
       const message =
         status < 500 ? error.message : "An unexpected error occurred";
 
