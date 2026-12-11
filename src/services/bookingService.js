@@ -1,9 +1,4 @@
 import {
-  bookTickets,
-  cancelBooking
-} from "../domain/inventory.js";
-
-import {
   assertTransition,
   BOOKING_STATES
 } from "../domain/bookingStateMachine.js";
@@ -35,14 +30,17 @@ function toApiBooking(booking) {
 export function createBookingService(repository, paymentGateway) {
   if (
     !repository ||
-    typeof repository.getDomainStore !== "function" ||
+    typeof repository.getTier !== "function" ||
+    typeof repository.getEvent !== "function" ||
+    typeof repository.getBookingByReference !== "function" ||
+    typeof repository.createBookingWithSeatReservation !== "function" ||
+    typeof repository.cancelBookingWithSeatRelease !== "function" ||
+    typeof repository.saveBooking !== "function" ||
     !paymentGateway ||
     typeof paymentGateway.charge !== "function"
   ) {
     throw new TypeError("A valid repository and payment gateway are required");
   }
-
-  const store = repository.getDomainStore();
 
   return {
     async create(userId, bookingData) {
@@ -66,14 +64,11 @@ export function createBookingService(repository, paymentGateway) {
         );
       }
 
-      const booking = bookTickets(store, {
+      const booking = await repository.createBookingWithSeatReservation({
         tierId: bookingData.tierId,
         attendeeId,
         quantity: bookingData?.quantity
       });
-
-      await repository.saveBooking(booking);
-      await repository.saveTier(tier);
 
       return toApiBooking(booking);
     },
@@ -162,15 +157,8 @@ export function createBookingService(repository, paymentGateway) {
         );
       }
 
-      const cancelledBooking = cancelBooking(store, booking.id);
-
-      const tier = await repository.getTier(booking.tierId);
-
-      if (tier) {
-        await repository.saveTier(tier);
-      }
-
-      await repository.saveBooking(cancelledBooking);
+      const cancelledBooking =
+        await repository.cancelBookingWithSeatRelease(booking.id);
 
       return toApiBooking(cancelledBooking);
     }

@@ -44,3 +44,20 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Help me review the Build 4 implementation, investigate test issues, verify payment and cancellation behaviour, and confirm that the API meets the acceptance requirements.
 - **What came back:** Step-by-step code review, debugging guidance, additional regression coverage, and verification of event ownership, attendee ownership, payment handling, booking cancellation, and API responses.
 - **What was wrong (or "nothing"):** An API test initially assumed that the event search response was a plain array, but the API returns an object containing an `events` array. This was corrected. A search mapping callback was also corrected to avoid passing the array index as the `includeTiers` argument. Payment handling was tightened so only an explicit successful gateway response marks a booking as paid. The duplicate-payment test was strengthened to check that a second sequential attempt does not call the gateway again. The full test suite subsequently passed with 109 tests.
+
+## Build 5
+
+### Prompt 1: SQLite persistence and repository implementation
+- **What I asked:** Help me implement Build 5 according to `docs/build-5.md`, including the SQLite database schema, database connection, SQLite repository, seed script, persistent server storage, and compatibility with the existing service layer.
+- **What came back:** Guidance and JavaScript implementations for the SQLite schema, database connection, repository methods, seed script, server integration, and package scripts. The implementation used Node.js's built-in `node:sqlite` module.
+- **What was wrong (or "nothing"):** The existing services needed to work with the new SQLite repository without changing their business logic. The repository implementation was reviewed and adjusted to maintain compatibility with the existing methods. Reference lookup validation and code formatting were also corrected.
+
+### Prompt 2: Reproducing and fixing the overselling problem
+- **What I asked:** Help me reproduce the last-ticket overselling problem using 50 booking attempts, then fix it using an atomic SQL inventory update. Add a test proving that only one booking succeeds when one seat remains.
+- **What came back:** A controlled demonstration of the old read-check-save approach, an SQLite implementation using a conditional atomic UPDATE, and an automated test checking the results of 50 booking attempts.
+- **What was wrong (or "nothing"):** The old approach demonstrated that 50 bookings could be recorded against one available seat. The corrected SQLite approach allowed only one booking and rejected the other 49 with `SOLD_OUT`. The demonstration and test were reviewed to verify the inventory and booking counts.
+
+### Prompt 3: Code review, debugging, and final verification
+- **What I asked:** Help me review the Build 5 implementation, check the database schema and repository, verify seed data and persistence after a server restart, run the complete test suite, and confirm that the overselling fix works.
+- **What came back:** Step-by-step code review, debugging guidance, corrections to input validation and formatting, and guidance for testing SQLite persistence, inventory reservations, and the complete backend.
+- **What was wrong (or "nothing"):** The final automated test run passed all 112 tests with zero failures. The overselling demonstration showed 50 successful bookings with the old approach and only one successful booking with the atomic SQL approach. The six seeded events were also confirmed to remain available after a server restart.

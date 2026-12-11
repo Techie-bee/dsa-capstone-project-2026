@@ -1,3 +1,8 @@
+import {
+  bookTickets,
+  cancelBooking
+} from "../domain/inventory.js";
+
 export function createMemoryRepository() {
   const store = {
     events: new Map(),
@@ -59,15 +64,7 @@ export function createMemoryRepository() {
 
       const normalizedReference = reference.trim().toUpperCase();
 
-      const bookingId = store.bookingsByReference.get(
-        normalizedReference
-      );
-
-      if (!bookingId) {
-        return null;
-      }
-
-      return store.bookings.get(bookingId) ?? null;
+      return store.bookingsByReference.get(normalizedReference) ?? null;
     },
 
     async getAllBookings() {
@@ -78,10 +75,28 @@ export function createMemoryRepository() {
       store.bookings.set(booking.id, booking);
       store.bookingsByReference.set(
         booking.reference.toUpperCase(),
-        booking.id
+        booking
       );
 
       return booking;
+    },
+
+    async createBookingWithSeatReservation({
+      tierId,
+      attendeeId,
+      quantity
+    }) {
+      const booking = bookTickets(store, {
+        tierId,
+        attendeeId,
+        quantity
+      });
+
+      return booking;
+    },
+
+    async cancelBookingWithSeatRelease(bookingId) {
+      return cancelBooking(store, bookingId);
     }
   };
 }

@@ -67,7 +67,7 @@ export function createEvent(store, eventData) {
     );
   }
 
-  const { title, city, venue, date } = eventData;
+  const { title, city, venue, date, isFree = false } = eventData;
 
   if (
     typeof title !== "string" ||
@@ -76,7 +76,8 @@ export function createEvent(store, eventData) {
     !city.trim() ||
     typeof venue !== "string" ||
     !venue.trim() ||
-    !isValidDate(date)
+    !isValidDate(date) ||
+    typeof isFree !== "boolean"
   ) {
     throw new DomainError(
       "A valid title, city, venue and date are required",
@@ -90,7 +91,8 @@ export function createEvent(store, eventData) {
     city: city.trim(),
     venue: venue.trim(),
     date,
-    status: "draft"
+    status: "draft",
+    isFree
   };
 
   store.events.set(event.id, event);
