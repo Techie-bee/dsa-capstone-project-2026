@@ -1,11 +1,4 @@
-import {
-  createEvent,
-  addTier,
-  publishEvent,
-  unpublishEvent,
-  listEventSummaries
-} from "../domain/inventory.js";
-
+import { newId } from "../domain/ids.js";
 import { searchEvents } from "../domain/eventSearch.js";
 import { DomainError } from "../domain/errors.js";
 
@@ -24,6 +17,29 @@ function requireEventOwner(event, userId) {
       "FORBIDDEN"
     );
   }
+}
+
+function isValidDate(date) {
+  if (typeof date !== "string") {
+    return false;
+  }
+
+  const timestamp = Date.parse(date);
+
+  if (Number.isNaN(timestamp)) {
+    return false;
+  }
+
+  const datePart = date.slice(0, 10);
+  const [year, month, day] = datePart.split("-").map(Number);
+
+  const checkDate = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    checkDate.getUTCFullYear() === year &&
+    checkDate.getUTCMonth() === month - 1 &&
+    checkDate.getUTCDate() === day
+  );
 }
 
 function toApiEvent(event, includeTiers = false) {
@@ -59,25 +75,96 @@ function toApiTier(tier) {
   };
 }
 
+function createEventSummary(event, tiers) {
+  const cheapestPriceCents = tiers.length > 0
+    ? Math.min(...tiers.map((tier) => tier.priceCents))
+    : null;
+
+  const seatsLeft = tiers.reduce(
+    (total, tier) => total + tier.seatsLeft,
+    0
+  );
+
+  return {
+    ...event,
+    tiers,
+    cheapestPriceCents,
+    seatsLeft
+  };
+}
+
 export function createEventService(repository) {
-  if (!repository || typeof repository.getDomainStore !== "function") {
+  if (
+    !repository ||
+    typeof repository.getEvent !== "function" ||
+    typeof repository.getAllEvents !== "function" ||
+    typeof repository.getTiersForEvent !== "function" ||
+    typeof repository.saveEvent !== "function" ||
+    typeof repository.saveTier !== "function"
+  ) {
     throw new TypeError("A valid repository is required");
   }
 
-  const store = repository.getDomainStore();
+  async function getSummaries(publishedOnly = true) {
+    const events = await repository.getAllEvents();
+    const summaries = [];
+
+    for (const event of events) {
+      if (publishedOnly && event.status !== "published") {
+        continue;
+      }
+
+      const tiers = await repository.getTiersForEvent(event.id);
+      summaries.push(createEventSummary(event, tiers));
+    }
+
+    return summaries;
+  }
 
   return {
     async create(userId, eventData) {
       const organizerId = requireUser(userId);
 
-      const event = createEvent(store, {
-        title: eventData?.title,
-        city: eventData?.city,
-        venue: eventData?.venue,
-        date: eventData?.startsAt
-      });
+      if (
+        !eventData ||
+        typeof eventData !== "object" ||
+        Array.isArray(eventData)
+      ) {
+        throw new DomainError(
+          "Event information must be provided as an object",
+          "VALIDATION"
+        );
+      }
 
-      event.organizerId = organizerId;
+      const { title, city, venue, isFree = false } = eventData;
+      const date = eventData.startsAt;
+
+      if (
+        typeof title !== "string" ||
+        !title.trim() ||
+        typeof city !== "string" ||
+        !city.trim() ||
+        typeof venue !== "string" ||
+        !venue.trim() ||
+        !isValidDate(date) ||
+        typeof isFree !== "boolean"
+      ) {
+        throw new DomainError(
+          "A valid title, city, venue and date are required",
+          "VALIDATION"
+        );
+      }
+
+      const event = {
+        id: newId(),
+        organizerId,
+        title: title.trim(),
+        city: city.trim(),
+        venue: venue.trim(),
+        date,
+        status: "draft",
+        isFree
+      };
 
       await repository.saveEvent(event);
 
@@ -94,7 +181,42 @@ export function createEventService(repository) {
 
       requireEventOwner(event, organizerId);
 
-      const tier = addTier(store, eventId, tierData);
+      if (
+        !tierData ||
+        typeof tierData !== "object" ||
+        Array.isArray(tierData)
+      ) {
+        throw new DomainError(
+          "Ticket tier information must be provided as an object",
+          "VALIDATION"
+        );
+      }
+
+      const { name, priceCents, capacity } = tierData;
+
+      if (
+        typeof name !== "string" ||
+        !name.trim() ||
+        !Number.isSafeInteger(priceCents) ||
+        priceCents < 0 ||
+        !Number.isSafeInteger(capacity) ||
+        capacity < 1
+      ) {
+        throw new DomainError(
+          "A valid name, price and capacity are required",
+          "VALIDATION"
+        );
+      }
+
+      const tier = {
+        id: newId(),
+        eventId,
+        name: name.trim(),
+        priceCents,
+        capacity,
+        sold: 0,
+        seatsLeft: capacity
+      };
 
       await repository.saveTier(tier);
 
@@ -111,17 +233,19 @@ export function createEventService(repository) {
 
       requireEventOwner(event, organizerId);
 
-      const publishedEvent = publishEvent(store, eventId);
+      const tiers = await repository.getTiersForEvent(eventId);
 
-      await repository.saveEvent(publishedEvent);
+      if (tiers.length === 0) {
+        throw new DomainError(
+          "An event must have at least one ticket tier before publishing",
+          "INVALID_STATE"
+        );
+      }
 
-      const summaries = listEventSummaries(store, {
-        publishedOnly: false
-      });
+      event.status = "published";
+      await repository.saveEvent(event);
 
-      const summary = summaries.find((item) => item.id === eventId);
-
-      return toApiEvent(summary);
+      return toApiEvent(createEventSummary(event, tiers));
     },
 
     async unpublish(userId, eventId) {
@@ -134,23 +258,16 @@ export function createEventService(repository) {
 
       requireEventOwner(event, organizerId);
 
-      const draftEvent = unpublishEvent(store, eventId);
+      event.status = "draft";
+      await repository.saveEvent(event);
 
-      await repository.saveEvent(draftEvent);
+      const tiers = await repository.getTiersForEvent(eventId);
 
-      const summaries = listEventSummaries(store, {
-        publishedOnly: false
-      });
-
-      const summary = summaries.find((item) => item.id === eventId);
-
-      return toApiEvent(summary);
+      return toApiEvent(createEventSummary(event, tiers));
     },
 
     async search(criteria = {}, sortBy = "date") {
-      const summaries = listEventSummaries(store, {
-        publishedOnly: true
-      });
+      const summaries = await getSummaries(true);
 
       const results = searchEvents(
         summaries,
@@ -179,15 +296,8 @@ export function createEventService(repository) {
         throw new DomainError("Event not found", "NOT_FOUND");
       }
 
-      const summaries = listEventSummaries(store, {
-        publishedOnly: false
-      });
-
-      const details = summaries.find((item) => item.id === eventId);
-
-      if (!details) {
-        throw new DomainError("Event not found", "NOT_FOUND");
-      }
+      const tiers = await repository.getTiersForEvent(eventId);
+      const details = createEventSummary(event, tiers);
 
       return toApiEvent(details, true);
     }
