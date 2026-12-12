@@ -27,6 +27,65 @@ export const ROUTES = {
   scan: ({ eventId, ...b }) => ['POST', `/api/staff/events/${eventId}/scan`, b],
 };
 
+// ── Normalizers: real backend shape → the mock shape the pages expect ────────
+const num = (...vals) => vals.find((v) => typeof v === 'number') ?? 0;
+
+function normTier(t) {
+  return {
+    ...t,
+    priceKobo: num(t.priceKobo, t.priceCents, t.price),
+    left: num(t.left, t.seatsLeft),
+    sold: num(t.sold),
+    capacity: num(t.capacity),
+  };
+}
+
+function normEvent(e) {
+  if (!e || typeof e !== 'object') return e;
+  const tiers = Array.isArray(e.tiers) ? e.tiers.map(normTier) : null;
+  const summaryPrice = num(e.minPriceCents);
+  const summaryLeft = num(e.seatsLeft);
+  return {
+    ...e,
+    category: e.category ?? '',
+    // Summary fields for list pages (EventsPage/Landing use these)
+    minPriceKobo: summaryPrice,
+    seatsLeft: summaryLeft,
+    // Detail pages get real tiers; list pages get none (pages use summary fields)
+    tiers,
+  };
+}
+
+function normBooking(b) {
+  if (!b || typeof b !== 'object') return b;
+  const raw = String(b.status ?? '').toUpperCase();
+  const status =
+    raw === 'CONFIRMED' || raw === 'PAID' ? 'PAID' :
+    raw === 'PENDING' || raw === 'PENDING_PAYMENT' ? 'PENDING_PAYMENT' :
+    raw === 'CANCELLED' ? 'CANCELLED' :
+    raw === 'EXPIRED' ? 'EXPIRED' : raw;
+
+  // Attach tier name from a known tier if present (resolved in components)
+  return {
+    ...b,
+    id: b.id ?? b.reference,
+    ref: b.ref ?? b.reference ?? b.id,
+    status,
+    totalKobo: num(b.totalKobo, b.amountCents, b.totalCents),
+    quantity: num(b.quantity) || (Array.isArray(b.tickets) ? b.tickets.length : 1),
+    tierName: b.tierName ?? b.tier?.name ?? '',
+    tickets: Array.isArray(b.tickets) ? b.tickets : [],
+  };
+}
+
+const NORMALIZE = {
+  listEvents: (r) => (r?.events ?? r ?? []).map(normEvent),
+  getEvent: normEvent,
+  book: normBooking,
+  getBooking: normBooking,
+  pay: normBooking,
+};
+
 // Turn whatever shape the server uses for errors into ApiError(code, message, details).
 function normalizeError(status, body) {
   const e = body?.error ?? body ?? {};
@@ -39,8 +98,11 @@ async function request([method, path, body]) {
   try {
     res = await fetch(BASE + path, {
       method,
-      credentials: 'include', // works if the server uses httpOnly cookies; see Build 7 notes in README
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      credentials: 'include',
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        'x-user-id': localStorage.getItem('userId') ?? 'ada',
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -50,12 +112,21 @@ async function request([method, path, body]) {
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     const err = normalizeError(res.status, data);
-    if (res.status === 401) window.dispatchEvent(new Event('auth:expired')); // one central place for session loss
+    if (res.status === 401) window.dispatchEvent(new Event('auth:expired'));
     throw err;
   }
   return data;
 }
 
 export function createHttpApi() {
-  return Object.fromEntries(Object.entries(ROUTES).map(([name, route]) => [name, (...args) => request(route(...args))]));
+  return Object.fromEntries(
+    Object.entries(ROUTES).map(([name, route]) => [
+      name,
+      async (...args) => {
+        const data = await request(route(...args));
+        const norm = NORMALIZE[name];
+        return norm ? norm(data) : data;
+      },
+    ])
+  );
 }

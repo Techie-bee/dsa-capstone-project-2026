@@ -58,8 +58,10 @@ export default function EventsPage() {
       {events?.length === 0 && <p className="notice">No events match. <button className="link" onClick={() => { saveCity(''); setParams({}); }}>Clear filters</button></p>}
       <ul className="grid" aria-live="polite">
         {events?.map((e) => {
-          const totalLeft = e.tiers.reduce((s, t) => s + t.left, 0);
-          const from = Math.min(...e.tiers.map((t) => t.priceKobo));
+          // const totalLeft = e.tiers.reduce((s, t) => s + t.left, 0);
+          // const from = Math.min(...e.tiers.map((t) => t.priceKobo));
+          const totalLeft = e.seatsLeft ?? 0;
+          const from = e.minPriceKobo ?? 0;
           return (
             <li key={e.id} className="card">
               {e.image && <img className="card-img" src={e.image} alt="" loading="lazy" />}
