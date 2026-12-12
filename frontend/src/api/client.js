@@ -3,11 +3,54 @@ import { createHttpApi } from './http.js';
 import { bookingSchema, eventSchema, userSchema } from './schemas.js';
 import { z } from 'zod';
 
-// VITE_API_MODE=mock (default) | http. Build 6 = mock, Build 7 = http.
-const mode = import.meta.env?.VITE_API_MODE ?? 'mock';
-const raw = mode === 'http' ? createHttpApi() : createMockApi();
+// ─────────────────────────────────────────────────────────────────────────────
+// API mode
+//   unset / 'hybrid' → real backend for Build 1–5 routes, mock for Build 7–9
+//   'http'           → everything through the real API (use once Build 7+ exists)
+//   'mock'           → everything from mock.js (Build 6 behavior)
+// ─────────────────────────────────────────────────────────────────────────────
+const forced = import.meta.env?.VITE_API_MODE;
+
+// Routes the Build 1–5 backend implements (see docs/api-examples.md).
+const HTTP_BACKED = new Set([
+  'listEvents', 'getEvent', 'book', 'getBooking', 'pay',
+  // 'cancel', // backend has it; enable once the UI calls api.cancel with { bookingId }
+]);
+
+const mockApi = createMockApi();
+const httpApi = createHttpApi();
+
+// Route each method to http or mock based on mode + HTTP_BACKED.
+const raw = Object.fromEntries(
+  Object.keys(mockApi).map((name) => {
+    const useHttp =
+      forced === 'http' ? true :
+      forced === 'mock' ? false :
+      HTTP_BACKED.has(name);
+
+    const impl = useHttp ? httpApi[name] : mockApi[name];
+    const fn = impl ?? mockApi[name];
+    return [name, (...args) => fn(...args)];
+  })
+);
+
+// ── Adapters: translate mock-shaped args → backend-shaped args ───────────────
+if (HTTP_BACKED.has('pay')) {
+  raw.pay = ({ bookingId, card, paymentToken } = {}) => {
+    const digits = String(card?.number ?? '').replace(/\s+/g, '');
+    const token =
+      paymentToken ??
+      card?.token ??
+      (digits.endsWith('0002') ? 'tok_declined' : 'tok_success');
+    return httpApi.pay({ bookingId, paymentToken: token });
+  };
+}
+if (HTTP_BACKED.has('book')) {
+  raw.book = ({ tierId, quantity }) => httpApi.book({ tierId, quantity });
+}
 
 const check = (fn, schema) => async (...args) => schema.parse(await fn(...args));
+
 export const api = {
   ...raw,
   me: async () => { const u = await raw.me(); return u ? userSchema.parse(u) : null; },
@@ -20,7 +63,7 @@ export const api = {
   pay: check(raw.pay, bookingSchema),
   myBookings: check(raw.myBookings, z.array(bookingSchema)),
   acceptOffer: check(raw.acceptOffer, bookingSchema),
-  // Cities come from the events themselves, so this works with the real API too (if events carry a city).
   listCities: async () => [...new Set((await raw.listEvents({})).map((e) => e.city).filter(Boolean))].sort(),
 };
-export const apiMode = mode;
+
+export const apiMode = forced ?? 'hybrid';

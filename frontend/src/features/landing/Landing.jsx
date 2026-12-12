@@ -30,7 +30,7 @@ export default function Landing() {
           {soon.data?.slice(0, 3).map((e) => (
             <li key={e.id} className="stub">
               <div className="stub-main"><h3><Link to={`/events/${e.id}`}>{e.title}</Link></h3><p>{formatDate(e.startsAt)}</p><p className="muted">{e.venue}</p></div>
-              <div className="stub-side"><p className="price">From {formatNaira(Math.min(...e.tiers.map((t) => t.priceKobo)))}</p><Link className="btn" to={`/events/${e.id}`}>See tickets</Link></div>
+              <div className="stub-side"><p className="price">From {formatNaira(e.minPriceKobo ?? 0)}</p><Link className="btn" to={`/events/${e.id}`}>See tickets</Link></div>
             </li>
           ))}
         </ul>
