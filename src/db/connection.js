@@ -24,6 +24,32 @@ export function createDatabase(
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec(schema);
 
+  // Add authentication fields to databases created before Build 7.
+  const userColumns = db.prepare(
+    "PRAGMA table_info(users)"
+  ).all();
+
+  if (!userColumns.some((column) => column.name === "email")) {
+    db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+  }
+
+  if (!userColumns.some((column) => column.name === "password_hash")) {
+    db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
+  }
+
+  if (!userColumns.some((column) => column.name === "role")) {
+    db.exec(`
+      ALTER TABLE users
+      ADD COLUMN role TEXT NOT NULL DEFAULT 'attendee'
+      CHECK (role IN ('attendee', 'organizer', 'staff'))
+    `);
+  }
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique
+    ON users(email)
+  `);
+
   const eventColumns = db.prepare(
     "PRAGMA table_info(events)"
   ).all();

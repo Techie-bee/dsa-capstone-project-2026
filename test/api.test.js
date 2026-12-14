@@ -4,6 +4,55 @@ import assert from "node:assert/strict";
 
 import { createApp } from "../src/http/app.js";
 
+process.env.JWT_SECRET ||= "build-7-test-secret-that-is-long-enough-123456";
+
+const testTokens = new Map();
+
+async function testFetch(url, options = {}) {
+  const headers = { ...options.headers };
+  const userId = headers["x-user-id"];
+
+  if (userId) {
+    const cacheKey = new URL(url).origin + ":" + userId;
+    let token = testTokens.get(cacheKey);
+
+    if (!token) {
+      const role = userId.startsWith("organizer-")
+        ? "organizer"
+        : userId.startsWith("staff-")
+          ? "staff"
+          : "attendee";
+
+      const signupResponse = await globalThis.fetch(
+        new URL("/api/auth/signup", url),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: userId + "@example.test",
+            password: "test-password-123",
+            role
+          })
+        }
+      );
+
+      const signupResult = await signupResponse.json();
+
+      if (!signupResponse.ok) {
+        throw new Error("Test account signup failed: " + JSON.stringify(signupResult));
+      }
+
+      token = signupResult.token;
+      testTokens.set(cacheKey, token);
+    }
+
+    delete headers["x-user-id"];
+    headers.Authorization = "Bearer " + token;
+  }
+
+  return globalThis.fetch(url, { ...options, headers });
+}
+
 // Start the API server on a temporary available port.
 async function startServer(options = {}) {
   const server = createApp(options);
@@ -37,7 +86,7 @@ test("POST /api/events creates a draft event", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const response = await fetch(`${baseUrl}/api/events`, {
+    const response = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -71,7 +120,7 @@ test("POST /api/events/:id/tiers adds a ticket tier", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -87,7 +136,7 @@ test("POST /api/events/:id/tiers adds a ticket tier", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -123,7 +172,7 @@ test("POST /api/events/:id/publish publishes an event", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -139,7 +188,7 @@ test("POST /api/events/:id/publish publishes an event", async () => {
 
     const event = await eventResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/tiers`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/tiers`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -152,7 +201,7 @@ test("POST /api/events/:id/publish publishes an event", async () => {
       })
     });
 
-    const publishResponse = await fetch(
+    const publishResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/publish`,
       {
         method: "POST",
@@ -178,7 +227,7 @@ test("GET /api/events returns published events", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -194,7 +243,7 @@ test("GET /api/events returns published events", async () => {
 
     const event = await eventResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/tiers`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/tiers`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -207,14 +256,14 @@ test("GET /api/events returns published events", async () => {
       })
     });
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const response = await fetch(
+    const response = await testFetch(
       `${baseUrl}/api/events?city=Lagos`
     );
 
@@ -237,7 +286,7 @@ test("GET /api/events/:id returns event details and tiers", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -253,7 +302,7 @@ test("GET /api/events/:id returns event details and tiers", async () => {
 
     const event = await eventResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/tiers`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/tiers`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -266,14 +315,14 @@ test("GET /api/events/:id returns event details and tiers", async () => {
       })
     });
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const response = await fetch(
+    const response = await testFetch(
       `${baseUrl}/api/events/${event.id}`
     );
 
@@ -296,7 +345,7 @@ test("POST /api/bookings creates a pending booking", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -312,7 +361,7 @@ test("POST /api/bookings creates a pending booking", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -330,14 +379,14 @@ test("POST /api/bookings creates a pending booking", async () => {
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const response = await fetch(`${baseUrl}/api/bookings`, {
+    const response = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -367,7 +416,7 @@ test("GET /api/bookings/:reference returns the attendee's booking", async () => 
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -383,7 +432,7 @@ test("GET /api/bookings/:reference returns the attendee's booking", async () => 
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -401,14 +450,14 @@ test("GET /api/bookings/:reference returns the attendee's booking", async () => 
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -422,7 +471,7 @@ test("GET /api/bookings/:reference returns the attendee's booking", async () => 
 
     const booking = await bookingResponse.json();
 
-    const response = await fetch(
+    const response = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
       {
         headers: {
@@ -440,7 +489,7 @@ test("GET /api/bookings/:reference returns the attendee's booking", async () => 
     assert.equal(retrievedBooking.amountCents, 1000000);
     assert.equal(retrievedBooking.status, "pending");
 
-const forbiddenResponse = await fetch(
+const forbiddenResponse = await testFetch(
   `${baseUrl}/api/bookings/${booking.reference}`,
   {
     headers: {
@@ -462,7 +511,7 @@ test("POST /api/bookings/:reference/pay completes a successful payment", async (
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -478,7 +527,7 @@ test("POST /api/bookings/:reference/pay completes a successful payment", async (
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -496,14 +545,14 @@ test("POST /api/bookings/:reference/pay completes a successful payment", async (
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -517,7 +566,7 @@ test("POST /api/bookings/:reference/pay completes a successful payment", async (
 
     const booking = await bookingResponse.json();
 
-    const response = await fetch(
+    const response = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -546,7 +595,7 @@ test("POST /api/bookings/:reference/pay keeps booking pending after decline", as
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -562,7 +611,7 @@ test("POST /api/bookings/:reference/pay keeps booking pending after decline", as
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -580,14 +629,14 @@ test("POST /api/bookings/:reference/pay keeps booking pending after decline", as
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -601,7 +650,7 @@ test("POST /api/bookings/:reference/pay keeps booking pending after decline", as
 
     const booking = await bookingResponse.json();
 
-    const response = await fetch(
+    const response = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -620,7 +669,7 @@ test("POST /api/bookings/:reference/pay keeps booking pending after decline", as
     assert.equal(response.status, 402);
     assert.equal(error.error.code, "PAYMENT_DECLINED");
 
-    const retrievalResponse = await fetch(
+    const retrievalResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
       {
         headers: {
@@ -642,7 +691,7 @@ test("An attendee can retry payment after a decline", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -658,7 +707,7 @@ test("An attendee can retry payment after a decline", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -676,14 +725,14 @@ test("An attendee can retry payment after a decline", async () => {
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -697,7 +746,7 @@ test("An attendee can retry payment after a decline", async () => {
 
     const booking = await bookingResponse.json();
 
-    const declinedResponse = await fetch(
+    const declinedResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -713,7 +762,7 @@ test("An attendee can retry payment after a decline", async () => {
 
     assert.equal(declinedResponse.status, 402);
 
-    const retryResponse = await fetch(
+    const retryResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -758,7 +807,7 @@ test("A paid booking cannot be charged a second time", async () => {
   });
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -774,7 +823,7 @@ test("A paid booking cannot be charged a second time", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -792,14 +841,14 @@ test("A paid booking cannot be charged a second time", async () => {
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -813,7 +862,7 @@ test("A paid booking cannot be charged a second time", async () => {
 
     const booking = await bookingResponse.json();
 
-    const firstPayment = await fetch(
+    const firstPayment = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -829,7 +878,7 @@ test("A paid booking cannot be charged a second time", async () => {
 
     assert.equal(firstPayment.status, 200);
 
-    const secondPayment = await fetch(
+    const secondPayment = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -848,7 +897,7 @@ test("A paid booking cannot be charged a second time", async () => {
     assert.equal(secondPayment.status, 409);
     assert.equal(error.error.code, "INVALID_TRANSITION");
 
-    const retrievalResponse = await fetch(
+    const retrievalResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
       {
         headers: {
@@ -870,7 +919,7 @@ test("POST /api/bookings/:reference/cancel cancels a pending booking and restore
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -886,7 +935,7 @@ test("POST /api/bookings/:reference/cancel cancels a pending booking and restore
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -904,14 +953,14 @@ test("POST /api/bookings/:reference/cancel cancels a pending booking and restore
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -925,7 +974,7 @@ test("POST /api/bookings/:reference/cancel cancels a pending booking and restore
 
     const booking = await bookingResponse.json();
 
-    const cancelResponse = await fetch(
+    const cancelResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/cancel`,
       {
         method: "POST",
@@ -941,7 +990,7 @@ test("POST /api/bookings/:reference/cancel cancels a pending booking and restore
     assert.equal(cancelledBooking.status, "cancelled");
     assert.ok(cancelledBooking.cancelledAt);
 
-    const eventDetailsResponse = await fetch(
+    const eventDetailsResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}`
     );
 
@@ -957,7 +1006,7 @@ test("A cancelled booking cannot be paid", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -973,7 +1022,7 @@ test("A cancelled booking cannot be paid", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -991,14 +1040,14 @@ test("A cancelled booking cannot be paid", async () => {
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1012,7 +1061,7 @@ test("A cancelled booking cannot be paid", async () => {
 
     const booking = await bookingResponse.json();
 
-    await fetch(
+    await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/cancel`,
       {
         method: "POST",
@@ -1022,7 +1071,7 @@ test("A cancelled booking cannot be paid", async () => {
       }
     );
 
-    const payResponse = await fetch(
+    const payResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -1041,7 +1090,7 @@ test("A cancelled booking cannot be paid", async () => {
     assert.equal(payResponse.status, 409);
     assert.equal(paymentError.error.code, "INVALID_TRANSITION");
 
-    const retrievalResponse = await fetch(
+    const retrievalResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
       {
         headers: {
@@ -1062,7 +1111,7 @@ test("A paid booking cannot be cancelled", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1078,7 +1127,7 @@ test("A paid booking cannot be cancelled", async () => {
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -1096,14 +1145,14 @@ test("A paid booking cannot be cancelled", async () => {
 
     const tier = await tierResponse.json();
 
-    await fetch(`${baseUrl}/api/events/${event.id}/publish`, {
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
       method: "POST",
       headers: {
         "x-user-id": "organizer-1"
       }
     });
 
-    const bookingResponse = await fetch(`${baseUrl}/api/bookings`, {
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1117,7 +1166,7 @@ test("A paid booking cannot be cancelled", async () => {
 
     const booking = await bookingResponse.json();
 
-    await fetch(
+    await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/pay`,
       {
         method: "POST",
@@ -1131,7 +1180,7 @@ test("A paid booking cannot be cancelled", async () => {
       }
     );
 
-    const cancelResponse = await fetch(
+    const cancelResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}/cancel`,
       {
         method: "POST",
@@ -1146,7 +1195,7 @@ test("A paid booking cannot be cancelled", async () => {
     assert.equal(cancelResponse.status, 409);
     assert.equal(cancelError.error.code, "INVALID_STATE");
 
-    const retrievalResponse = await fetch(
+    const retrievalResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
       {
         headers: {
@@ -1167,7 +1216,7 @@ test("POST /api/events/:id/unpublish returns an event to draft and hides it from
   const { server, baseUrl } = await startServer();
 
   try {
-    const eventResponse = await fetch(`${baseUrl}/api/events`, {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1183,7 +1232,7 @@ test("POST /api/events/:id/unpublish returns an event to draft and hides it from
 
     const event = await eventResponse.json();
 
-    const tierResponse = await fetch(
+    const tierResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/tiers`,
       {
         method: "POST",
@@ -1201,7 +1250,7 @@ test("POST /api/events/:id/unpublish returns an event to draft and hides it from
 
     assert.equal(tierResponse.status, 201);
 
-    const publishResponse = await fetch(
+    const publishResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/publish`,
       {
         method: "POST",
@@ -1213,7 +1262,7 @@ test("POST /api/events/:id/unpublish returns an event to draft and hides it from
 
     assert.equal(publishResponse.status, 200);
 
-    const unpublishResponse = await fetch(
+    const unpublishResponse = await testFetch(
       `${baseUrl}/api/events/${event.id}/unpublish`,
       {
         method: "POST",
@@ -1228,7 +1277,7 @@ test("POST /api/events/:id/unpublish returns an event to draft and hides it from
     assert.equal(unpublishResponse.status, 200);
     assert.equal(unpublishedEvent.status, "draft");
 
-    const searchResponse = await fetch(`${baseUrl}/api/events`);
+    const searchResponse = await testFetch(`${baseUrl}/api/events`);
     const searchResult = await searchResponse.json();
 
     assert.equal(searchResponse.status, 200);
@@ -1248,7 +1297,7 @@ test("GET /api/events returns summaries without tiers for multiple events", asyn
     const eventIds = [];
 
     for (const title of ["Lagos Tech Meetup", "Abuja Tech Summit"]) {
-      const eventResponse = await fetch(`${baseUrl}/api/events`, {
+      const eventResponse = await testFetch(`${baseUrl}/api/events`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1265,7 +1314,7 @@ test("GET /api/events returns summaries without tiers for multiple events", asyn
       const event = await eventResponse.json();
       eventIds.push(event.id);
 
-      const tierResponse = await fetch(
+      const tierResponse = await testFetch(
         `${baseUrl}/api/events/${event.id}/tiers`,
         {
           method: "POST",
@@ -1283,7 +1332,7 @@ test("GET /api/events returns summaries without tiers for multiple events", asyn
 
       assert.equal(tierResponse.status, 201);
 
-      const publishResponse = await fetch(
+      const publishResponse = await testFetch(
         `${baseUrl}/api/events/${event.id}/publish`,
         {
           method: "POST",
@@ -1296,7 +1345,7 @@ test("GET /api/events returns summaries without tiers for multiple events", asyn
       assert.equal(publishResponse.status, 200);
     }
 
-    const searchResponse = await fetch(`${baseUrl}/api/events`);
+    const searchResponse = await testFetch(`${baseUrl}/api/events`);
     const searchResult = await searchResponse.json();
 
     assert.equal(searchResponse.status, 200);

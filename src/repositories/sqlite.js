@@ -36,6 +36,85 @@ export function createSqliteRepository(databasePath) {
   }
 
   return {
+    // User accounts
+    async createUser(user) {
+      const email = user.email.trim().toLowerCase();
+
+      try {
+        db.prepare(`
+          INSERT INTO users (id, email, password_hash, role)
+          VALUES (?, ?, ?, ?)
+        `).run(
+          user.id,
+          email,
+          user.passwordHash,
+          user.role
+        );
+      } catch (error) {
+        if (error.code === "ERR_SQLITE_ERROR" &&
+            error.message.includes("UNIQUE constraint failed")) {
+          throw new DomainError(
+            "Email is already registered",
+            "EMAIL_TAKEN"
+          );
+        }
+
+        throw error;
+      }
+
+      return {
+        ...user,
+        email
+      };
+    },
+
+    async getUserByEmail(email) {
+      const row = db.prepare(`
+        SELECT id, email, password_hash, role, created_at
+        FROM users
+        WHERE email = ?
+      `).get(email.trim().toLowerCase());
+
+      return row ? {
+        id: row.id,
+        email: row.email,
+        passwordHash: row.password_hash,
+        role: row.role,
+        createdAt: row.created_at
+      } : null;
+    },
+
+    async getUserById(id) {
+      const row = db.prepare(`
+        SELECT id, email, password_hash, role, created_at
+        FROM users
+        WHERE id = ?
+      `).get(id);
+
+      return row ? {
+        id: row.id,
+        email: row.email,
+        passwordHash: row.password_hash,
+        role: row.role,
+        createdAt: row.created_at
+      } : null;
+    },
+
+    async getAllUsers() {
+      const rows = db.prepare(`
+        SELECT id, email, password_hash, role, created_at
+        FROM users
+      `).all();
+
+      return rows.map((row) => ({
+        id: row.id,
+        email: row.email,
+        passwordHash: row.password_hash,
+        role: row.role,
+        createdAt: row.created_at
+      }));
+    },
+
     async getEvent(id) {
       const row = db.prepare(`
         SELECT *

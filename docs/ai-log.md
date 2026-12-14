@@ -61,3 +61,17 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Help me review the Build 5 implementation, check the database schema and repository, verify seed data and persistence after a server restart, run the complete test suite, and confirm that the overselling fix works.
 - **What came back:** Step-by-step code review, debugging guidance, corrections to input validation and formatting, and guidance for testing SQLite persistence, inventory reservations, and the complete backend.
 - **What was wrong (or "nothing"):** The final automated test run passed all 112 tests with zero failures. The overselling demonstration showed 50 successful bookings with the old approach and only one successful booking with the atomic SQL approach. The six seeded events were also confirmed to remain available after a server restart.
+
+## Build 6
+
+### Prompt 1: React frontend implementation and testing
+- **What I asked:** Help me implement Build 6 using the approved React/Vite frontend, including event browsing, searching, filtering, sorting, event details, booking, mock checkout, ticket confirmation, QR codes, and role-based navigation.
+- **What came back:** A React/Vite frontend implementation with reusable components, mock API integration, event browsing and booking screens, cardless mock checkout, QR ticket confirmation, and role-specific navigation.
+- **What was wrong (or "nothing"):** A role-switch redirect issue was identified and fixed. The existing mock event data, images, demo accounts, and credentials were preserved. All 22 frontend tests passed, and the production build completed successfully.
+
+## Build 7
+
+### Prompt 1: Authentication, authorization, and backend testing
+- **What I asked:** Help me implement Build 7 authentication and authorization using JavaScript, including password hashing, HS256 tokens, signup, login, role-based guards, protected API routes, database user accounts, and automated tests.
+- **What came back:** JavaScript implementations for password hashing, token signing and verification, authentication services, authorization guards, SQLite user persistence, protected API routes, and authentication tests.
+- **What was wrong (or "nothing"):** The booking ownership instructions contained a discrepancy: the implementation prompt specified NOT_FOUND, while the S13 acceptance criteria specified FORBIDDEN. FORBIDDEN was retained to follow the explicit S13 acceptance criteria. Frontend integration remains outstanding.

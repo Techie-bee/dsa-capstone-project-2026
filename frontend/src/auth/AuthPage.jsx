@@ -20,7 +20,7 @@ export default function AuthPage({ mode }) {
     setError(null);
     start(async () => {
       try {
-        const user = await (isSignup ? signup({ name: f.get('name'), email: f.get('email'), password: f.get('password') }) : login({ email: f.get('email'), password: f.get('password') }));
+        const user = await (isSignup ? signup({ name: f.get('name'), email: f.get('email'), password: f.get('password'), role: f.get('role') }) : login({ email: f.get('email'), password: f.get('password') }));
         navigate(getRoleRedirect(user.role, from), { replace: true });
       } catch (err) { setError(err); }
     });
@@ -30,7 +30,16 @@ export default function AuthPage({ mode }) {
     <section className="narrow">
       <h1>{isSignup ? 'Create your account' : 'Log in'}</h1>
       <form onSubmit={submit} className="form">
-        {isSignup && <label>Full name<input name="name" required autoComplete="name" /></label>}
+        {isSignup && <>
+          <label>Full name<input name="name" required autoComplete="name" /></label>
+          <label>Account type
+            <select name="role" defaultValue="attendee">
+              <option value="attendee">Attendee</option>
+              <option value="organizer">Organizer</option>
+              <option value="staff">Staff</option>
+            </select>
+          </label>
+        </>}
         <label>Email<input name="email" type="email" required autoComplete="email" /></label>
         <label>Password<input name="password" type="password" required minLength={isSignup ? 8 : 1} autoComplete={isSignup ? 'new-password' : 'current-password'} /></label>
         <ErrorNotice error={error} />
