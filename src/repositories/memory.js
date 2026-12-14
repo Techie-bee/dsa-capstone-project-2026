@@ -5,6 +5,7 @@ import {
 
 export function createMemoryRepository() {
   const store = {
+    users: new Map(),
     events: new Map(),
     tiers: new Map(),
     bookings: new Map(),
@@ -16,6 +17,42 @@ export function createMemoryRepository() {
     // Temporary bridge for our existing domain functions.
     getDomainStore() {
       return store;
+    },
+
+    // Users
+    async createUser(user) {
+      const email = user.email.trim().toLowerCase();
+
+      const existingUser = [...store.users.values()].find(
+        (savedUser) => savedUser.email === email
+      );
+
+      if (existingUser) {
+        const error = new Error("Email is already registered");
+        error.code = "EMAIL_TAKEN";
+        throw error;
+      }
+
+      const savedUser = { ...user, email };
+      store.users.set(savedUser.id, savedUser);
+
+      return savedUser;
+    },
+
+    async getUserByEmail(email) {
+      const normalizedEmail = email.trim().toLowerCase();
+
+      return [...store.users.values()].find(
+        (user) => user.email === normalizedEmail
+      ) ?? null;
+    },
+
+    async getUserById(id) {
+      return store.users.get(id) ?? null;
+    },
+
+    async getAllUsers() {
+      return [...store.users.values()];
     },
 
     // Events

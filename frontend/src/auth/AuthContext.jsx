@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useReducer } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client.js';
+import { api, apiMode } from '../api/client.js';
 
 const StateCtx = createContext(null);
 const ActionsCtx = createContext(null);
@@ -34,8 +34,8 @@ export function AuthProvider({ children }) {
     let live = true;
     // Try the real endpoint first; if it 404s (Build 1–5), fall back to local identity.
     api.me()
-      .then((user) => live && dispatch({ type: 'loaded', user: user ?? localUser() }))
-      .catch(() => live && dispatch({ type: 'loaded', user: localUser() }));
+      .then((user) => live && dispatch({ type: "loaded", user: user ?? (apiMode === "mock" ? localUser() : null) }))
+      .catch(() => live && dispatch({ type: "loaded", user: apiMode === "mock" ? localUser() : null }));
 
     const expired = () => { qc.clear(); dispatch({ type: 'logout' }); }; // 401 anywhere -> signed out
     window.addEventListener('auth:expired', expired);
@@ -45,7 +45,7 @@ export function AuthProvider({ children }) {
   const actions = useMemo(() => ({
     async login(creds) { const user = await api.login(creds); qc.clear(); dispatch({ type: 'loaded', user }); return user; },
     async signup(data) { const user = await api.signup(data); qc.clear(); dispatch({ type: 'loaded', user }); return user; },
-    async logout() { await api.logout().catch(() => {}); localStorage.removeItem('userId'); qc.clear(); dispatch({ type: 'logout' }); },
+    async logout() { if (apiMode === "mock") await api.logout().catch(() => {}); localStorage.removeItem("authToken"); localStorage.removeItem("userId"); qc.clear(); dispatch({ type: "logout" }); },
   }), [qc]);
 
   return <StateCtx.Provider value={state}><ActionsCtx.Provider value={actions}>{children}</ActionsCtx.Provider></StateCtx.Provider>;

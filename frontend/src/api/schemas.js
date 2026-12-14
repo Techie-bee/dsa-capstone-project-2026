@@ -26,7 +26,7 @@ export const eventSchema = z.object({
 
 export const userSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: z.string().optional(),
   email: z.string(),
   role: z.enum(['attendee', 'organizer', 'staff']),
 }).passthrough();

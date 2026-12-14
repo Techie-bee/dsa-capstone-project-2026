@@ -14,6 +14,8 @@ import { Router } from "./router.js";
 import { createMemoryRepository } from "../repositories/memory.js";
 import { createEventService } from "../services/eventService.js";
 import { createBookingService } from "../services/bookingService.js";
+import { createAuthService } from "../services/authService.js";
+import { requireUser, requireRole } from "./guards.js";
 import { createMockPaymentGateway } from "../lib/mockPaymentGateway.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(
@@ -54,13 +56,15 @@ function getErrorStatus(code) {
     VALIDATION: 400,
     INVALID_JSON: 400,
     UNAUTHENTICATED: 401,
+    INVALID_CREDENTIALS: 401,
     PAYMENT_DECLINED: 402,
     FORBIDDEN: 403,
     NOT_FOUND: 404,
     PAYLOAD_TOO_LARGE: 413,
     SOLD_OUT: 409,
     INVALID_STATE: 409,
-    INVALID_TRANSITION: 409
+    INVALID_TRANSITION: 409,
+    EMAIL_TAKEN: 409
   };
 
   return statusCodes[code] || 500;
@@ -94,8 +98,26 @@ async function readJsonBody(request) {
   }
 }
 
-function createRouter(eventService, bookingService) {
+function createRouter(eventService, bookingService, authService) {
   const router = new Router();
+
+  // Register a new account.
+  router.post("/api/auth/signup", async (request, response) => {
+    const result = await authService.signup(request.body);
+    sendJson(response, 201, result);
+  });
+
+  // Log in to an existing account.
+  router.post("/api/auth/login", async (request, response) => {
+    const result = await authService.login(request.body);
+    sendJson(response, 200, result);
+  });
+
+  // Get the currently authenticated user.
+  router.get("/api/auth/me", async (request, response) => {
+    const user = await requireUser(request, authService);
+    sendJson(response, 200, { user });
+  });
 
   router.get("/health", (request, response) => {
     sendJson(response, 200, {
@@ -105,8 +127,11 @@ function createRouter(eventService, bookingService) {
 
   // Create an event.
   router.post("/api/events", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
     const event = await eventService.create(
-      request.headers["x-user-id"],
+      user.id,
       request.body
     );
 
@@ -115,8 +140,11 @@ function createRouter(eventService, bookingService) {
 
   // Add a ticket tier to an event.
   router.post("/api/events/:id/tiers", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
     const tier = await eventService.addTicketTier(
-      request.headers["x-user-id"],
+      user.id,
       params.id,
       request.body
     );
@@ -126,8 +154,11 @@ function createRouter(eventService, bookingService) {
 
   // Publish an event.
   router.post("/api/events/:id/publish", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
     const event = await eventService.publish(
-      request.headers["x-user-id"],
+      user.id,
       params.id
     );
 
@@ -136,8 +167,11 @@ function createRouter(eventService, bookingService) {
 
   // Unpublish an event.
   router.post("/api/events/:id/unpublish", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
     const event = await eventService.unpublish(
-      request.headers["x-user-id"],
+      user.id,
       params.id
     );
 
@@ -170,7 +204,7 @@ function createRouter(eventService, bookingService) {
   router.get("/api/events/:id", async (request, response, params) => {
     const event = await eventService.getById(
       params.id,
-      request.headers["x-user-id"]
+      undefined
     );
 
     sendJson(response, 200, event);
@@ -178,8 +212,11 @@ function createRouter(eventService, bookingService) {
 
   // Create a booking.
   router.post("/api/bookings", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
     const booking = await bookingService.create(
-      request.headers["x-user-id"],
+      user.id,
       request.body
     );
 
@@ -188,8 +225,11 @@ function createRouter(eventService, bookingService) {
 
   // Get a booking by its reference.
   router.get("/api/bookings/:reference", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
     const booking = await bookingService.getByReference(
-      request.headers["x-user-id"],
+      user.id,
       params.reference
     );
 
@@ -198,8 +238,11 @@ function createRouter(eventService, bookingService) {
 
   // Pay for a booking.
   router.post("/api/bookings/:reference/pay", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
     const booking = await bookingService.pay(
-      request.headers["x-user-id"],
+      user.id,
       params.reference,
       request.body?.paymentToken
     );
@@ -209,8 +252,11 @@ function createRouter(eventService, bookingService) {
 
   // Cancel an unpaid booking.
   router.post("/api/bookings/:reference/cancel", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
     const booking = await bookingService.cancel(
-      request.headers["x-user-id"],
+      user.id,
       params.reference
     );
 
@@ -294,13 +340,14 @@ export function createApp(options = {}) {
     options.paymentGateway || createMockPaymentGateway();
 
   const eventService = createEventService(repository);
+  const authService = createAuthService(repository);
 
   const bookingService = createBookingService(
     repository,
     paymentGateway
   );
 
-  const router = createRouter(eventService, bookingService);
+  const router = createRouter(eventService, bookingService, authService);
 
   const publicDir = resolve(
     options.publicDir || DEFAULT_PUBLIC_DIR

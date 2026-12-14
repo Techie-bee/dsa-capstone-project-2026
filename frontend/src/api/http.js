@@ -101,7 +101,7 @@ async function request([method, path, body]) {
       credentials: 'include',
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        'x-user-id': localStorage.getItem('userId') ?? 'ada',
+        ...(localStorage.getItem('authToken') ? { Authorization: `Bearer ${localStorage.getItem('authToken')}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
