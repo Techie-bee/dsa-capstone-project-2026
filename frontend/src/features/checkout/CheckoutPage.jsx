@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
@@ -53,13 +53,11 @@ export default function CheckoutPage() {
   const holding = booking?.status === 'PENDING_PAYMENT';
   const { label, expired } = useCountdown(holding ? booking.expiresAt : null, booking?.serverNow);
   const payKey = useRef(crypto.randomUUID());
-  const [card, setCard] = useState({ name: '', number: '', expiry: '', cvc: '' });
-  const field = (k) => ({ value: card[k], onChange: (e) => setCard((c) => ({ ...c, [k]: e.target.value })) });
 
   useEffect(() => { if (holding && expired) refetch(); }, [holding, expired, refetch]);
 
   const pay = useMutation({
-    mutationFn: () => api.pay({ bookingId, card, idempotencyKey: payKey.current }),
+    mutationFn: () => api.pay({ bookingId, idempotencyKey: payKey.current }),
     onSuccess: (b) => {
       qc.setQueryData(['booking', bookingId], b);
       qc.invalidateQueries({ queryKey: ['bookings'] });
@@ -102,19 +100,13 @@ export default function CheckoutPage() {
       <p className={`timer ${expired ? 'bad' : ''}`} role="timer" aria-live="off">
         Seats held for <strong>{label}</strong>
       </p>
-      <form className="form" onSubmit={(e) => { e.preventDefault(); pay.mutate(); }}>
-        <label>Name on card<input {...field('name')} required autoComplete="cc-name" /></label>
-        <label>Card number<input {...field('number')} required inputMode="numeric" autoComplete="cc-number" placeholder="4242 4242 4242 4242" /></label>
-        <div className="row">
-          <label>Expiry<input {...field('expiry')} required autoComplete="cc-exp" placeholder="MM/YY" /></label>
-          <label>CVC<input {...field('cvc')} required inputMode="numeric" autoComplete="cc-csc" maxLength={4} /></label>
-        </div>
+      <div className="form">
+        <p className="muted">This is a mock payment. No card details or real payment are required.</p>
         <ErrorNotice error={pay.error} />
-        <button className="btn" disabled={pay.isPending || expired}>
-          {pay.isPending ? 'Paying…' : expired ? 'Hold expired' : `Pay ${formatNaira(booking.totalKobo)}`}
+        <button className="btn" disabled={pay.isPending || expired} onClick={() => pay.mutate()}>
+          {pay.isPending ? 'Confirming…' : expired ? 'Hold expired' : 'Confirm Booking'}
         </button>
-        <p className="muted">Test payment only. No real money moves. Card ending 0002 is always declined.</p>
-      </form>
+      </div>
     </section>
   );
 }

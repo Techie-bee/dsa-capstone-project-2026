@@ -28,15 +28,15 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
   ];
   const events = [
     { id: 'e1', title: 'Lagos Jazz Night', category: 'Music', venue: 'Freedom Park, Lagos', city: 'Lagos', image: '/images/lagos-jazz-night.jpg', startsAt: iso(t0 + 10 * DAY), organizerId: 'u_org', published: true,
-      tiers: [{ id: 't1', name: 'Regular', priceKobo: 500000, capacity: 100, sold: 42 }, { id: 't2', name: 'VIP table', priceKobo: 1500000, capacity: 10, sold: 9 }] },
+      tiers: [{ id: 't1', name: 'Regular', priceCents: 500000, capacity: 100, sold: 42 }, { id: 't2', name: 'VIP table', priceCents: 1500000, capacity: 10, sold: 9 }] },
     { id: 'e2', title: 'Product Design Workshop', category: 'Workshop', venue: 'Yaba Tech Hub', city: 'Lagos', image: '/images/design-workshop.jpg', startsAt: iso(t0 + 3 * DAY), organizerId: 'u_org', published: true,
-      tiers: [{ id: 't3', name: 'Standard', priceKobo: 250000, capacity: 30, sold: 30 }, { id: 't4', name: 'With mentor review', priceKobo: 400000, capacity: 5, sold: 2 }] },
+      tiers: [{ id: 't3', name: 'Standard', priceCents: 250000, capacity: 30, sold: 30 }, { id: 't4', name: 'With mentor review', priceCents: 400000, capacity: 5, sold: 2 }] },
     { id: 'e3', title: 'Founders Breakfast', category: 'Business', venue: 'Victoria Island', city: 'Lagos', image: '/images/founders-breakfast.jpg', startsAt: iso(t0 + 1 * DAY), organizerId: 'u_org', published: true,
-      tiers: [{ id: 't5', name: 'General', priceKobo: 1200000, capacity: 40, sold: 10 }] },
+      tiers: [{ id: 't5', name: 'General', priceCents: 1200000, capacity: 40, sold: 10 }] },
     { id: 'e4', title: 'Abuja Startup Mixer', category: 'Business', venue: 'Maitama, Abuja', city: 'Abuja', image: '/images/startup-mixer.jpg', startsAt: iso(t0 + 6 * DAY), organizerId: 'u_org', published: true,
-      tiers: [{ id: 't6', name: 'Entry', priceKobo: 300000, capacity: 80, sold: 25 }] },
+      tiers: [{ id: 't6', name: 'Entry', priceCents: 300000, capacity: 80, sold: 25 }] },
     { id: 'e5', title: 'Ibadan Food Festival', category: 'Music', venue: 'Cocoa House Grounds, Ibadan', city: 'Ibadan', image: '/images/food-festival.jpg', startsAt: iso(t0 + 15 * DAY), organizerId: 'u_org', published: true,
-      tiers: [{ id: 't7', name: 'Day pass', priceKobo: 200000, capacity: 200, sold: 120 }, { id: 't8', name: 'Tasting pass', priceKobo: 700000, capacity: 50, sold: 20 }] },
+      tiers: [{ id: 't7', name: 'Day pass', priceCents: 200000, capacity: 200, sold: 120 }, { id: 't8', name: 'Tasting pass', priceCents: 700000, capacity: 50, sold: 20 }] },
   ];
   const bookings = [];
   const tickets = [];
@@ -47,8 +47,28 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
   const eventById = (id) => events.find((e) => e.id === id);
   const left = (t) => t.capacity - t.sold;
   const publicUser = (u) => (u ? { id: u.id, name: u.name, email: u.email, role: u.role } : null);
-  const eventView = (e) => ({ id: e.id, title: e.title, category: e.category, venue: e.venue, city: e.city, image: e.image, startsAt: e.startsAt, organizerId: e.organizerId,
-    tiers: e.tiers.map((t) => ({ id: t.id, name: t.name, priceKobo: t.priceKobo, capacity: t.capacity, sold: t.sold, left: left(t) })) });
+  const eventView = (e) => ({
+    id: e.id,
+    title: e.title,
+    category: e.category,
+    venue: e.venue,
+    city: e.city,
+    image: e.image,
+    startsAt: e.startsAt,
+    organizerId: e.organizerId,
+    minPriceCents: e.tiers.length
+      ? Math.min(...e.tiers.map((t) => t.priceCents))
+      : null,
+    seatsLeft: e.tiers.reduce((total, t) => total + left(t), 0),
+    tiers: e.tiers.map((t) => ({
+      id: t.id,
+      name: t.name,
+      priceCents: t.priceCents,
+      capacity: t.capacity,
+      sold: t.sold,
+      left: left(t),
+    })),
+  });
   const ticketView = (k) => ({ id: k.id, eventId: k.eventId, used: k.used, payload: `${k.id}.${sign(k.id)}` });
   const bookingView = (b) => ({ ...b, eventTitle: eventById(b.eventId).title, tierName: tierById(b.tierId).name, serverNow: iso(clock()),
     tickets: b.status === 'PAID' ? tickets.filter((k) => k.bookingId === b.id).map(ticketView) : [] });
@@ -71,9 +91,9 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
     if (!Array.isArray(d.tiers) || d.tiers.length === 0) bad('Add at least one ticket type.');
     const tiers = d.tiers.map((t) => {
       const name = text(t.name); if (!name) bad('Every ticket type needs a name.');
-      if (!Number.isInteger(t.priceKobo) || t.priceKobo < 0) bad(`Check the price for "${name}".`);
+      if (!Number.isInteger(t.priceCents) || t.priceCents < 0) bad(`Check the price for "${name}".`);
       if (!Number.isInteger(t.capacity) || t.capacity < 1) bad(`"${name}" needs a capacity of at least 1.`);
-      return { id: t.id, name, priceKobo: t.priceKobo, capacity: t.capacity };
+      return { id: t.id, name, priceCents: t.priceCents, capacity: t.capacity };
     });
     return { title, category, city, venue, startsAt: new Date(d.startsAt).toISOString(), tiers };
   }
@@ -129,7 +149,7 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
   }
   function newBooking(u, e, t, quantity) {
     const b = { id: nextId('bk'), ref: `BK-${Math.random().toString(36).slice(2, 8).toUpperCase()}`, userId: u.id, eventId: e.id, tierId: t.id,
-      quantity, totalKobo: t.priceKobo * quantity, status: 'PENDING_PAYMENT', expiresAt: iso(clock() + HOLD_MS), refundKobo: 0, createdAt: iso(clock()) };
+      quantity, totalKobo: t.priceCents * quantity, status: 'PENDING_PAYMENT', expiresAt: iso(clock() + HOLD_MS), refundKobo: 0, createdAt: iso(clock()) };
     bookings.push(b);
     return b;
   }
@@ -160,11 +180,71 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
     logout: call(() => { sessionUserId = null; return { ok: true }; }),
 
     // --- events ---
-    listEvents: call(({ q = '', category = '', city = '', sort = 'date' } = {}) => {
+    listEvents: call(({
+      q = '',
+      category = '',
+      city = '',
+      from,
+      to,
+      maxPriceCents,
+      sort = 'date',
+    } = {}) => {
       const needle = q.trim().toLowerCase();
-      const list = events.filter((e) => e.published && (!category || e.category === category) && (!city || e.city === city) && (!needle || `${e.title} ${e.venue}`.toLowerCase().includes(needle)));
-      const cheapest = (e) => Math.min(...e.tiers.map((t) => t.priceKobo));
-      list.sort((a, b) => (sort === 'price' ? cheapest(a) - cheapest(b) : Date.parse(a.startsAt) - Date.parse(b.startsAt)));
+
+      const list = events.filter((e) => {
+        if (!e.published) return false;
+        if (category && e.category !== category) return false;
+        if (city && e.city.toLowerCase() !== city.toLowerCase()) return false;
+        if (needle && !`${e.title} ${e.venue}`.toLowerCase().includes(needle)) return false;
+
+        const eventDate = Date.parse(e.startsAt);
+
+        if (from && eventDate < Date.parse(from)) return false;
+
+        if (to) {
+          const endDate = Date.parse(to);
+          const inclusiveEnd = /^\d{4}-\d{2}-\d{2}$/.test(to)
+            ? endDate + DAY
+            : endDate;
+          if (eventDate >= inclusiveEnd) return false;
+        }
+
+        const cheapest = e.tiers.length
+          ? Math.min(...e.tiers.map((t) => t.priceCents))
+          : null;
+
+        if (maxPriceCents !== undefined &&
+            (cheapest === null || cheapest > maxPriceCents)) return false;
+
+        return true;
+      });
+
+      const cheapest = (e) => e.tiers.length
+        ? Math.min(...e.tiers.map((t) => t.priceCents))
+        : null;
+
+      const compareTitle = (a, b) =>
+        a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+
+      list.sort((a, b) => {
+        if (sort === 'price') {
+          const priceA = cheapest(a);
+          const priceB = cheapest(b);
+          if (priceA === null && priceB !== null) return 1;
+          if (priceA !== null && priceB === null) return -1;
+          return (priceA ?? 0) - (priceB ?? 0) || compareTitle(a, b);
+        }
+
+        if (sort === 'availability') {
+          const leftA = a.tiers.reduce((total, t) => total + left(t), 0);
+          const leftB = b.tiers.reduce((total, t) => total + left(t), 0);
+          return leftB - leftA || compareTitle(a, b);
+        }
+
+        return Date.parse(a.startsAt) - Date.parse(b.startsAt)
+          || compareTitle(a, b);
+      });
+
       return list.map(eventView);
     }),
     getEvent: call((id) => {
@@ -188,14 +268,11 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
       return bookingView(b);
     }),
     getBooking: call((id) => bookingView(ownBooking(id, requireUser()))),
-    pay: call(({ bookingId, card }) => {
+    pay: call(({ bookingId }) => {
       const u = requireUser();
       const b = ownBooking(bookingId, u);
       if (b.status === 'PAID') return bookingView(b); // repeat call is safe
       if (b.status !== 'PENDING_PAYMENT') throw new ApiError('BOOKING_EXPIRED');
-      const digits = (card?.number ?? '').replace(/\s/g, '');
-      if (!/^\d{16}$/.test(digits)) throw new ApiError('INVALID_CARD');
-      if (digits.endsWith('0002')) throw new ApiError('PAYMENT_DECLINED'); // test card that always declines
       b.status = 'PAID';
       b.paidAt = iso(clock());
       for (let i = 0; i < b.quantity; i += 1) tickets.push({ id: nextId('tk'), bookingId: b.id, eventId: b.eventId, used: false });
@@ -267,7 +344,7 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
       const clean = validateEvent(data, { checkFuture: true });
       const e = { id: nextId('e'), title: clean.title, category: clean.category, city: clean.city, venue: clean.venue, startsAt: clean.startsAt,
         organizerId: u.id, published: false, // new events start as drafts
-        tiers: clean.tiers.map((t) => ({ id: nextId('t'), name: t.name, priceKobo: t.priceKobo, capacity: t.capacity, sold: 0 })) };
+        tiers: clean.tiers.map((t) => ({ id: nextId('t'), name: t.name, priceCents: t.priceCents, capacity: t.capacity, sold: 0 })) };
       events.push(e);
       return organizerView(e);
     }),
@@ -284,8 +361,8 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
       }
       const tiers = clean.tiers.map((t) => {
         const old = e.tiers.find((o) => o.id === t.id);
-        return old ? { ...old, name: t.name, priceKobo: t.priceKobo, capacity: t.capacity }
-          : { id: nextId('t'), name: t.name, priceKobo: t.priceKobo, capacity: t.capacity, sold: 0 };
+        return old ? { ...old, name: t.name, priceCents: t.priceCents, capacity: t.capacity }
+          : { id: nextId('t'), name: t.name, priceCents: t.priceCents, capacity: t.capacity, sold: 0 };
       });
       Object.assign(e, { title: clean.title, category: clean.category, city: clean.city, venue: clean.venue, startsAt: clean.startsAt, tiers });
       tiers.forEach((t) => promote(t.id)); // more capacity can free seats for people waiting

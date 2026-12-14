@@ -33,7 +33,7 @@ const num = (...vals) => vals.find((v) => typeof v === 'number') ?? 0;
 function normTier(t) {
   return {
     ...t,
-    priceKobo: num(t.priceKobo, t.priceCents, t.price),
+    priceCents: num(t.priceCents, t.price),
     left: num(t.left, t.seatsLeft),
     sold: num(t.sold),
     capacity: num(t.capacity),
@@ -49,7 +49,7 @@ function normEvent(e) {
     ...e,
     category: e.category ?? '',
     // Summary fields for list pages (EventsPage/Landing use these)
-    minPriceKobo: summaryPrice,
+    minPriceCents: summaryPrice,
     seatsLeft: summaryLeft,
     // Detail pages get real tiers; list pages get none (pages use summary fields)
     tiers,

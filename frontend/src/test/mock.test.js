@@ -62,8 +62,37 @@ describe('city filter', () => {
   });
 });
 
+
+describe('event search filters and sorting', () => {
+  it('includes events on both the start and end dates', async () => {
+    const { api } = setup();
+    const event = (await api.listEvents({})).find((e) => e.id === 'e3');
+    const date = event.startsAt.slice(0, 10);
+
+    const results = await api.listEvents({ from: date, to: date });
+
+    expect(results.map((e) => e.id)).toEqual(['e3']);
+  });
+
+  it('filters by maximum cheapest ticket price, including the price boundary', async () => {
+    const { api } = setup();
+
+    const results = await api.listEvents({ maxPriceCents: 300000 });
+
+    expect(results.map((e) => e.id)).toEqual(['e2', 'e4', 'e5']);
+  });
+
+  it('sorts events by remaining seats, highest first', async () => {
+    const { api } = setup();
+
+    const results = await api.listEvents({ sort: 'availability' });
+
+    expect(results.map((e) => e.id)).toEqual(['e5', 'e1', 'e4', 'e3', 'e2']);
+  });
+});
+
 describe('organizer events', () => {
-  const draft = (over = {}) => ({ title: 'Test Gig', category: 'Music', city: 'Lagos', venue: 'Hall', startsAt: new Date(Date.now() + 20 * 86400000).toISOString(), tiers: [{ name: 'General', priceKobo: 100000, capacity: 5 }], ...over });
+  const draft = (over = {}) => ({ title: 'Test Gig', category: 'Music', city: 'Lagos', venue: 'Hall', startsAt: new Date(Date.now() + 20 * 86400000).toISOString(), tiers: [{ name: 'General', priceCents: 100000, capacity: 5 }], ...over });
   const asOrganizer = async (api, email = 'organizer@example.com') => { await api.login({ email, password: 'password' }); return api; };
 
   it('keeps a new event hidden until it is published', async () => {
@@ -81,7 +110,7 @@ describe('organizer events', () => {
     await asOrganizer(api);
     await expect(api.createEvent(draft({ startsAt: new Date(Date.now() - 1000).toISOString() }))).rejects.toMatchObject({ code: 'INVALID_EVENT' });
     await expect(api.createEvent(draft({ tiers: [] }))).rejects.toMatchObject({ code: 'INVALID_EVENT' });
-    await expect(api.createEvent(draft({ tiers: [{ name: 'A', priceKobo: -5, capacity: 5 }] }))).rejects.toMatchObject({ code: 'INVALID_EVENT' });
+    await expect(api.createEvent(draft({ tiers: [{ name: 'A', priceCents: -5, capacity: 5 }] }))).rejects.toMatchObject({ code: 'INVALID_EVENT' });
   });
 
   it("won't cut seats below what is sold or remove a tier that has sales", async () => {
@@ -89,7 +118,7 @@ describe('organizer events', () => {
     await asOrganizer(api);
     const [jazz] = (await api.organizerEvents()).filter((e) => e.id === 'e1');
     const regular = jazz.tiers.find((t) => t.id === 't1'); // 42 sold
-    const keep = (cap) => jazz.tiers.map((t) => ({ id: t.id, name: t.name, priceKobo: t.priceKobo, capacity: t.id === 't1' ? cap : t.capacity }));
+    const keep = (cap) => jazz.tiers.map((t) => ({ id: t.id, name: t.name, priceCents: t.priceCents, capacity: t.id === 't1' ? cap : t.capacity }));
     await expect(api.updateEvent({ ...jazz, tiers: keep(10) })).rejects.toMatchObject({ code: 'INVALID_EVENT' });
     await expect(api.updateEvent({ ...jazz, tiers: keep(regular.capacity).filter((t) => t.id !== 't1') })).rejects.toMatchObject({ code: 'INVALID_EVENT' });
     const ok = await api.updateEvent({ ...jazz, tiers: keep(120) });

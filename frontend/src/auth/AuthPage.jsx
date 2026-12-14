@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthActions } from './AuthContext.jsx';
 import { ErrorNotice } from '../shared/Notice.jsx';
 import { apiMode } from '../api/client.js';
-import { ROLE_HOME } from '../lib/roleHome.js';
+import { getRoleRedirect } from '../lib/roleHome.js';
 
 
 export default function AuthPage({ mode }) {
@@ -21,7 +21,7 @@ export default function AuthPage({ mode }) {
     start(async () => {
       try {
         const user = await (isSignup ? signup({ name: f.get('name'), email: f.get('email'), password: f.get('password') }) : login({ email: f.get('email'), password: f.get('password') }));
-        navigate(from ?? ROLE_HOME[user.role], { replace: true });
+        navigate(getRoleRedirect(user.role, from), { replace: true });
       } catch (err) { setError(err); }
     });
   }

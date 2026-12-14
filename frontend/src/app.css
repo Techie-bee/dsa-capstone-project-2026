@@ -72,8 +72,21 @@ input:hover, select:hover { border-color: var(--muted); }
 input:focus, select:focus { outline: none; border-color: var(--violet); box-shadow: 0 0 0 3px color-mix(in srgb, var(--violet) 35%, transparent); }
 .row { display: flex; flex-wrap: wrap; gap: .85rem; align-items: end; }
 .row > label { flex: 1; }
-.filters { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.25rem 0 2rem; padding: 1rem 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.filters label { flex: 1 1 11rem; }
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1.25rem;
+  margin: 1.25rem 0 2rem;
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  align-items: end;
+}
+
+.filters label {
+  min-width: 0;
+}
 
 /* ---------- event cards: photo header ---------- */
 .grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }

@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-// Money is whole minor units (kobo/cents). Both names accepted; pages use priceKobo.
+// Money is whole minor units (kobo/cents). Both names accepted; pages use priceCents.
 export const tierSchema = z.object({
   id: z.string(),
   name: z.string(),
-  priceKobo: z.number().int(),
+  priceCents: z.number().int(),
   capacity: z.number().int().optional(),
   sold: z.number().int().optional(),
   left: z.number().int(),
@@ -20,7 +20,7 @@ export const eventSchema = z.object({
   startsAt: z.string(),
   tiers: z.array(tierSchema).nullish(),
   // list-page summary fields (optional)
-  minPriceKobo: z.number().int().optional(),
+  minPriceCents: z.number().int().optional(),
   seatsLeft: z.number().int().optional(),
 }).passthrough();
 

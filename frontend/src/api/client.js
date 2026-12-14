@@ -10,6 +10,7 @@ import { z } from 'zod';
 //   'mock'           → everything from mock.js (Build 6 behavior)
 // ─────────────────────────────────────────────────────────────────────────────
 const forced = import.meta.env?.VITE_API_MODE;
+const mode = forced ?? 'mock';
 
 // Routes the Build 1–5 backend implements (see docs/api-examples.md).
 const HTTP_BACKED = new Set([
@@ -24,8 +25,8 @@ const httpApi = createHttpApi();
 const raw = Object.fromEntries(
   Object.keys(mockApi).map((name) => {
     const useHttp =
-      forced === 'http' ? true :
-      forced === 'mock' ? false :
+      mode === 'http' ? true :
+      mode === 'mock' ? false :
       HTTP_BACKED.has(name);
 
     const impl = useHttp ? httpApi[name] : mockApi[name];
@@ -35,7 +36,7 @@ const raw = Object.fromEntries(
 );
 
 // ── Adapters: translate mock-shaped args → backend-shaped args ───────────────
-if (HTTP_BACKED.has('pay')) {
+if (mode !== 'mock' && HTTP_BACKED.has('pay')) {
   raw.pay = ({ bookingId, card, paymentToken } = {}) => {
     const digits = String(card?.number ?? '').replace(/\s+/g, '');
     const token =
@@ -45,7 +46,7 @@ if (HTTP_BACKED.has('pay')) {
     return httpApi.pay({ bookingId, paymentToken: token });
   };
 }
-if (HTTP_BACKED.has('book')) {
+if (mode !== 'mock' && HTTP_BACKED.has('book')) {
   raw.book = ({ tierId, quantity }) => httpApi.book({ tierId, quantity });
 }
 
@@ -66,4 +67,4 @@ export const api = {
   listCities: async () => [...new Set((await raw.listEvents({})).map((e) => e.city).filter(Boolean))].sort(),
 };
 
-export const apiMode = forced ?? 'hybrid';
+export const apiMode = mode;
