@@ -45,7 +45,7 @@ function TierStub({ tier, eventId, user }) {
         <ErrorNotice error={error} />
       </div>
       <div className="stub-side">
-        <p className="price">{formatNaira(tier.priceKobo)}</p>
+        <p className="price">{formatNaira(tier.priceCents)}</p>
         {!user ? (
           <Link className="btn" to="/login" state={{ from: `/events/${eventId}` }}>Log in to book</Link>
         ) : !canBook ? (
@@ -59,7 +59,7 @@ function TierStub({ tier, eventId, user }) {
                 {Array.from({ length: Math.min(left, 10) }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}
               </select>
             </label>
-            <button className="btn" onClick={book} disabled={pending}>{pending ? 'Holding seats…' : `Book ${formatNaira(tier.priceKobo * qty)}`}</button>
+            <button className="btn" onClick={book} disabled={pending}>{pending ? 'Holding seats…' : `Book ${formatNaira(tier.priceCents * qty)}`}</button>
           </>
         )}
       </div>

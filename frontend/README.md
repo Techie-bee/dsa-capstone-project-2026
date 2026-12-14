@@ -59,3 +59,12 @@ src/features/   events, checkout, tickets (bookings, cancel, waitlist), organize
 src/test/       Vitest tests
 ```
 
+## 🔌 Hybrid Integration (Builds 1–5 Connected)
+
+The frontend has been successfully connected to the real Build 1–5 backend using a **hybrid mode**. It uses the real SQLite API for browsing, searching, booking, and paying. It falls back to the mock data for unbuilt features (Auth, Organizer, Staff, Waitlists, Refunds).
+
+**How to test the connected app:**
+1. In the repo root, start the backend and seed the database: 
+   ```bash
+   npm run seed
+   npm start

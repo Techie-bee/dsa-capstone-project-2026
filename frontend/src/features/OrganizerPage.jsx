@@ -36,7 +36,7 @@ export default function OrganizerPage() {
             <tbody>
               {e.tiers.map((t) => (
                 <tr key={t.id}>
-                  <th scope="row">{t.name}</th><td>{formatNaira(t.priceKobo)}</td><td>{t.sold} / {t.capacity}</td>
+                  <th scope="row">{t.name}</th><td>{formatNaira(t.priceCents)}</td><td>{t.sold} / {t.capacity}</td>
                   <td><meter min="0" max={t.capacity} value={t.sold} aria-label={`${t.name} sold`} /></td>
                 </tr>
               ))}

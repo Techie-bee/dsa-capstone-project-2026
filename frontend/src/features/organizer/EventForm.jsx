@@ -20,7 +20,7 @@ function FormBody({ existing }) {
     venue: existing?.venue ?? '', startsAt: existing ? toLocalInput(existing.startsAt) : '',
   }));
   const [tiers, setTiers] = useState(() => existing
-    ? existing.tiers.map((t) => ({ key: t.id, id: t.id, name: t.name, price: koboToNairaText(t.priceKobo), capacity: String(t.capacity), sold: t.sold }))
+    ? existing.tiers.map((t) => ({ key: t.id, id: t.id, name: t.name, price: koboToNairaText(t.priceCents), capacity: String(t.capacity), sold: t.sold }))
     : [newTier()]);
   const [error, setError] = useState(null);
   const [pending, start] = useTransition();
@@ -33,9 +33,9 @@ function FormBody({ existing }) {
     if (Number.isNaN(Date.parse(f.startsAt))) return setError(new ApiError('INVALID_EVENT', 'Pick a start date and time.'));
     const out = [];
     for (const t of tiers) {
-      const priceKobo = nairaToKobo(t.price); // naira text -> whole kobo, no decimals ever reach the API
-      if (priceKobo === null) return setError(new ApiError('INVALID_EVENT', `Enter a valid price for "${t.name || 'the new ticket type'}", like 5000 or 2500.50.`));
-      out.push({ id: t.id ?? undefined, name: t.name, priceKobo, capacity: Number(t.capacity) });
+      const priceCents = nairaToKobo(t.price); // naira text -> whole minor currency units, no decimals ever reach the API
+      if (priceCents === null) return setError(new ApiError('INVALID_EVENT', `Enter a valid price for "${t.name || 'the new ticket type'}", like 5000 or 2500.50.`));
+      out.push({ id: t.id ?? undefined, name: t.name, priceCents, capacity: Number(t.capacity) });
     }
     const body = { ...f, startsAt: new Date(f.startsAt).toISOString(), tiers: out };
     start(async () => {
