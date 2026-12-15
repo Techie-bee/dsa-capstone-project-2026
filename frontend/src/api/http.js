@@ -15,7 +15,7 @@ export const ROUTES = {
   myBookings: () => ['GET', '/api/bookings/mine'],
   refundPreview: (id) => ['GET', `/api/bookings/${id}/refund-preview`],
   cancel: ({ bookingId, ...b }) => ['POST', `/api/bookings/${bookingId}/cancel`, b],
-  joinWaitlist: ({ eventId, ...b }) => ['POST', `/api/events/${eventId}/waitlist`, b],
+  joinWaitlist: ({ eventId, ...b }) => ['POST', '/api/waitlist', b],
   myWaitlist: () => ['GET', '/api/waitlist/mine'],
   acceptOffer: ({ entryId }) => ['POST', `/api/waitlist/${entryId}/accept`],
   declineOffer: ({ entryId }) => ['POST', `/api/waitlist/${entryId}/decline`],
@@ -78,12 +78,28 @@ function normBooking(b) {
   };
 }
 
+function normWaitlistEntry(entry) {
+  const status = String(entry?.status ?? '').toUpperCase();
+  return {
+    ...entry,
+    status: status === 'EXPIRED' ? 'EXPIRED' : status,
+    offer: entry?.offer ?? (entry?.offerExpiresAt ? {
+      expiresAt: entry.offerExpiresAt,
+      serverNow: new Date().toISOString(),
+    } : null),
+  };
+}
+
 const NORMALIZE = {
   listEvents: (r) => (r?.events ?? r ?? []).map(normEvent),
   getEvent: normEvent,
   book: normBooking,
   getBooking: normBooking,
   pay: normBooking,
+  cancel: normBooking,
+  myBookings: (r) => (r ?? []).map(normBooking),
+  acceptOffer: normBooking,
+  myWaitlist: (r) => (r ?? []).map(normWaitlistEntry),
 };
 
 // Turn whatever shape the server uses for errors into ApiError(code, message, details).

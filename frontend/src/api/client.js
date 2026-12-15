@@ -15,7 +15,8 @@ const mode = forced ?? 'mock';
 // Routes the Build 1–5 backend implements (see docs/api-examples.md).
 const HTTP_BACKED = new Set([
   'listEvents', 'getEvent', 'book', 'getBooking', 'pay',
-  // 'cancel', // backend has it; enable once the UI calls api.cancel with { bookingId }
+  'myBookings', 'refundPreview', 'cancel',
+  'joinWaitlist', 'myWaitlist', 'acceptOffer', 'declineOffer',
 ]);
 
 const mockApi = createMockApi();

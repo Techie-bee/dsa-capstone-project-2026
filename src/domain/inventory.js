@@ -165,7 +165,7 @@ export function bookTickets(store, bookingData) {
     );
   }
 
-  const { tierId, attendeeId, quantity } = bookingData;
+  const { tierId, attendeeId, quantity, createdAt = new Date().toISOString() } = bookingData;
   const tier = store.tiers.get(tierId);
 
   if (!tier) {
@@ -217,7 +217,8 @@ export function bookTickets(store, bookingData) {
     unitPriceCents: tier.priceCents,
     totalCents,
     status: "pending",
-    createdAt: new Date().toISOString()
+    createdAt,
+    expiredAt: null
   };
 
   tier.sold += quantity;
@@ -229,7 +230,11 @@ export function bookTickets(store, bookingData) {
   return booking;
 }
 
-export function cancelBooking(store, bookingId) {
+export function cancelBooking(
+  store,
+  bookingId,
+  { cancelledAt = new Date().toISOString(), expiredAt = null } = {}
+) {
   validateStore(store);
 
   const booking = store.bookings.get(bookingId);
@@ -238,9 +243,9 @@ export function cancelBooking(store, bookingId) {
     throw new DomainError("Booking not found", "NOT_FOUND");
   }
 
-  if (booking.status === "cancelled") {
+  if (booking.status !== "pending") {
     throw new DomainError(
-      "This booking has already been cancelled",
+      "Only pending bookings can be cancelled",
       "INVALID_STATE"
     );
   }
@@ -252,7 +257,8 @@ export function cancelBooking(store, bookingId) {
   }
 
   booking.status = "cancelled";
-  booking.cancelledAt = new Date().toISOString();
+  booking.cancelledAt = cancelledAt;
+  booking.expiredAt = expiredAt;
 
   tier.sold -= booking.quantity;
   tier.seatsLeft += booking.quantity;
@@ -312,6 +318,13 @@ export function joinWaitlist(store, tierId, attendeeId) {
   if (!queue) {
     queue = new WaitlistQueue();
     store.waitlists.set(tierId, queue);
+  }
+
+  if (queue.contains((entry) => entry.attendeeId === attendeeId.trim())) {
+    throw new DomainError(
+      "Attendee is already on the waitlist",
+      "ALREADY_ON_WAITLIST"
+    );
   }
 
   const entry = {

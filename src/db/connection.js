@@ -66,5 +66,30 @@ export function createDatabase(
     `);
   }
 
+  const tierColumns = db.prepare("PRAGMA table_info(ticket_tiers)").all();
+  if (!tierColumns.some((column) => column.name === "held")) {
+    db.exec("ALTER TABLE ticket_tiers ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held >= 0)");
+  }
+
+  const bookingColumns = db.prepare(
+    "PRAGMA table_info(bookings)"
+  ).all();
+
+  if (!bookingColumns.some((column) => column.name === "refunded_amount_cents")) {
+    db.exec(
+      "ALTER TABLE bookings ADD COLUMN refunded_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (refunded_amount_cents >= 0)"
+    );
+  }
+
+  if (!bookingColumns.some((column) => column.name === "refund_transaction_id")) {
+    db.exec(
+      "ALTER TABLE bookings ADD COLUMN refund_transaction_id TEXT"
+    );
+  }
+
+  if (!bookingColumns.some((column) => column.name === "expired_at")) {
+    db.exec("ALTER TABLE bookings ADD COLUMN expired_at TEXT");
+  }
+
   return db;
 }

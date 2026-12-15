@@ -14,9 +14,12 @@ import { Router } from "./router.js";
 import { createMemoryRepository } from "../repositories/memory.js";
 import { createEventService } from "../services/eventService.js";
 import { createBookingService } from "../services/bookingService.js";
+import { createSeatService } from "../services/seatService.js";
+import { createWaitlistService } from "../services/waitlistService.js";
 import { createAuthService } from "../services/authService.js";
 import { requireUser, requireRole } from "./guards.js";
 import { createMockPaymentGateway } from "../lib/mockPaymentGateway.js";
+import { systemClock } from "../lib/clock.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(
   new URL("../../public/", import.meta.url)
@@ -64,7 +67,11 @@ function getErrorStatus(code) {
     SOLD_OUT: 409,
     INVALID_STATE: 409,
     INVALID_TRANSITION: 409,
-    EMAIL_TAKEN: 409
+    BOOKING_EXPIRED: 409,
+    EMAIL_TAKEN: 409,
+    NOT_SOLD_OUT: 409,
+    ALREADY_ON_WAITLIST: 409,
+    OFFER_EXPIRED: 409
   };
 
   return statusCodes[code] || 500;
@@ -98,7 +105,7 @@ async function readJsonBody(request) {
   }
 }
 
-function createRouter(eventService, bookingService, authService) {
+function createRouter(eventService, bookingService, authService, waitlistService) {
   const router = new Router();
 
   // Register a new account.
@@ -223,6 +230,22 @@ function createRouter(eventService, bookingService, authService) {
     sendJson(response, 201, booking);
   });
 
+  // Get the signed-in attendee's bookings.
+  router.get("/api/bookings/mine", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const bookings = await bookingService.getMine(user.id);
+    sendJson(response, 200, bookings);
+  });
+
+  // Preview a booking refund.
+  router.get("/api/bookings/:reference/refund-preview", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const preview = await bookingService.previewRefund(user.id, params.reference);
+    sendJson(response, 200, preview);
+  });
+
   // Get a booking by its reference.
   router.get("/api/bookings/:reference", async (request, response, params) => {
     const user = await requireUser(request, authService);
@@ -257,10 +280,44 @@ function createRouter(eventService, bookingService, authService) {
 
     const booking = await bookingService.cancel(
       user.id,
-      params.reference
+      params.reference,
+      request.body?.confirmRefundKobo
     );
 
     sendJson(response, 200, booking);
+  });
+
+  // Join the waitlist for a sold-out ticket tier.
+  router.post("/api/waitlist", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entry = await waitlistService.join(user.id, request.body);
+    sendJson(response, 201, entry);
+  });
+
+  // List the authenticated attendee's waitlist entries.
+  router.get("/api/waitlist/mine", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const entries = await waitlistService.mine(user.id);
+    sendJson(response, 200, entries);
+  });
+
+  // Accept a ticket offer from the waitlist.
+  router.post("/api/waitlist/:id/accept", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const booking = await waitlistService.accept(user.id, params.id);
+    sendJson(response, 201, booking);
+  });
+
+  router.post("/api/waitlist/:id/decline", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const result = await waitlistService.decline(user.id, params.id);
+    sendJson(response, 200, result);
   });
 
   return router;
@@ -342,12 +399,23 @@ export function createApp(options = {}) {
   const eventService = createEventService(repository);
   const authService = createAuthService(repository);
 
+  const clock = options.clock || systemClock;
+  const seatService = options.seatService || createSeatService(repository, { clock });
+  const waitlistService = createWaitlistService(repository, seatService, { clock });
+
   const bookingService = createBookingService(
     repository,
-    paymentGateway
+    paymentGateway,
+    clock,
+    seatService
   );
 
-  const router = createRouter(eventService, bookingService, authService);
+  const router = createRouter(
+    eventService,
+    bookingService,
+    authService,
+    waitlistService
+  );
 
   const publicDir = resolve(
     options.publicDir || DEFAULT_PUBLIC_DIR

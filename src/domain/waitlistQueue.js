@@ -40,6 +40,15 @@ export class WaitlistQueue {
     return this.#head?.value;
   }
 
+  contains(predicate) {
+    let current = this.#head;
+    while (current !== null) {
+      if (predicate(current.value)) return true;
+      current = current.next;
+    }
+    return false;
+  }
+
   get size() {
     return this.#size;
   }

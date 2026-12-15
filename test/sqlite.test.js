@@ -154,3 +154,112 @@ test("SQLite migration preserves existing users and adds authentication fields",
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("SQLite waitlist offers seats in FIFO order, expires offers, and accepts the next offer", async () => {
+  const repository = createSqliteRepository(":memory:");
+
+  try {
+    await repository.saveEvent({
+      id: "waitlist-event",
+      organizerId: "organizer-1",
+      title: "Waitlist Event",
+      city: "Lagos",
+      venue: "Test Venue",
+      date: "2027-06-15",
+      status: "published"
+    });
+
+    await repository.saveTier({
+      id: "waitlist-tier",
+      eventId: "waitlist-event",
+      name: "General",
+      priceCents: 5000,
+      capacity: 1,
+      sold: 1,
+      held: 0
+    });
+
+    const first = await repository.joinWaitlist({
+      tierId: "waitlist-tier",
+      attendeeId: "attendee-A",
+      joinedAt: "2026-12-15T10:00:00.000Z"
+    });
+
+    const second = await repository.joinWaitlist({
+      tierId: "waitlist-tier",
+      attendeeId: "attendee-B",
+      joinedAt: "2026-12-15T10:01:00.000Z"
+    });
+
+    await assert.rejects(
+      repository.joinWaitlist({
+        tierId: "waitlist-tier",
+        attendeeId: "attendee-A"
+      }),
+      { code: "ALREADY_ON_WAITLIST" }
+    );
+
+    const released = await repository.cancelBookingWithSeatRelease;
+    assert.equal(typeof released, "function");
+
+    await repository.saveTier({
+      id: "waitlist-tier",
+      eventId: "waitlist-event",
+      name: "General",
+      priceCents: 5000,
+      capacity: 1,
+      sold: 0,
+      held: 0
+    });
+
+    const firstOffer = await repository.createWaitlistOffer(
+      (await repository.getNextWaitlistEntry("waitlist-tier")).id,
+      "2026-12-15T10:05:00.000Z"
+    );
+
+    assert.equal(firstOffer.id, first.id);
+    assert.equal(firstOffer.status, "offered");
+    assert.equal((await repository.getTier("waitlist-tier")).seatsLeft, 0);
+
+    await assert.rejects(
+      repository.createBookingWithSeatReservation({
+        tierId: "waitlist-tier",
+        attendeeId: "attendee-C",
+        quantity: 1
+      }),
+      { code: "SOLD_OUT" }
+    );
+
+    const expired = await repository.expireWaitlistOffer(
+      first.id,
+      "2026-12-15T10:05:00.000Z"
+    );
+
+    assert.equal(expired.id, first.id);
+    assert.equal((await repository.getWaitlistEntry(first.id)).status, "expired");
+
+    const secondOffer = await repository.createWaitlistOffer(
+      (await repository.getNextWaitlistEntry("waitlist-tier")).id,
+      "2026-12-15T10:10:00.000Z"
+    );
+
+    assert.equal(secondOffer.id, second.id);
+    assert.equal(secondOffer.status, "offered");
+
+    const booking = await repository.acceptWaitlistOffer(second.id, {
+      now: "2026-12-15T10:06:00.000Z",
+      createdAt: "2026-12-15T10:06:00.000Z"
+    });
+
+    assert.equal(booking.status, "pending");
+    assert.equal(booking.attendeeId, "attendee-B");
+    assert.equal((await repository.getWaitlistEntry(second.id)).status, "accepted");
+
+    const finalTier = await repository.getTier("waitlist-tier");
+    assert.equal(finalTier.sold, 1);
+    assert.equal(finalTier.held, 0);
+    assert.equal(finalTier.seatsLeft, 0);
+  } finally {
+    repository.close();
+  }
+});

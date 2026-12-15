@@ -75,3 +75,10 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Help me implement Build 7 authentication and authorization using JavaScript, including password hashing, HS256 tokens, signup, login, role-based guards, protected API routes, database user accounts, and automated tests.
 - **What came back:** JavaScript implementations for password hashing, token signing and verification, authentication services, authorization guards, SQLite user persistence, protected API routes, and authentication tests.
 - **What was wrong (or "nothing"):** The booking ownership instructions contained a discrepancy: the implementation prompt specified NOT_FOUND, while the S13 acceptance criteria specified FORBIDDEN. FORBIDDEN was retained to follow the explicit S13 acceptance criteria. Frontend integration remains outstanding.
+
+## Build 8
+
+### Prompt 1: Refunds, waitlist, expiry, and backend testing
+- **What I asked:** Help me implement Build 8 according to `docs/build-8.md`, including the controllable clock, refund policy, paid booking cancellation, FIFO waitlist, timed offers, pending booking expiry, maintenance job, and automated tests.
+- **What came back:** JavaScript implementations for refund calculations, booking cancellation and seat release, SQLite and in-memory waitlist operations, waitlist and seat services, pending booking expiry, server maintenance scheduling, and tests.
+- **What was wrong (or "nothing"):** Testing identified seat-count consistency issues in the in-memory repository, which were corrected. An incorrectly escaped quote in the SQLite waitlist index was also corrected. Additional API, service, and SQLite integration tests were added. The final complete test run passed all 149 tests with zero failures. Frontend requirements and the instructor's debugging exercise remain outstanding.
