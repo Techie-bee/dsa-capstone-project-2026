@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 
 import { createApp } from "../src/http/app.js";
 
+import { createClock } from "../src/lib/clock.js";
+import { createMemoryRepository } from "../src/repositories/memory.js";
+import { createMaintenanceJob } from "../src/jobs/maintenance.js";
+
+
 process.env.JWT_SECRET ||= "build-7-test-secret-that-is-long-enough-123456";
 
 const testTokens = new Map();
@@ -83,8 +88,8 @@ async function stopServer(server) {
 
 
 test("POST /api/events creates a draft event", async () => {
-  const { server, baseUrl } = await startServer();
-
+  const clock = createClock("2027-03-05T17:00:00Z");
+  const { server, baseUrl } = await startServer({ clock });
   try {
     const response = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",
@@ -1107,7 +1112,7 @@ test("A cancelled booking cannot be paid", async () => {
   }
 });
 
-test("A paid booking cannot be cancelled", async () => {
+test("A paid booking can be cancelled with a full refund", async () => {
   const { server, baseUrl } = await startServer();
 
   try {
@@ -1192,8 +1197,9 @@ test("A paid booking cannot be cancelled", async () => {
 
     const cancelError = await cancelResponse.json();
 
-    assert.equal(cancelResponse.status, 409);
-    assert.equal(cancelError.error.code, "INVALID_STATE");
+    assert.equal(cancelResponse.status, 200);
+    assert.equal(cancelError.status, "refunded");
+    assert.equal(cancelError.refundedAmountCents, 500000);
 
     const retrievalResponse = await testFetch(
       `${baseUrl}/api/bookings/${booking.reference}`,
@@ -1206,7 +1212,311 @@ test("A paid booking cannot be cancelled", async () => {
 
     const retrievedBooking = await retrievalResponse.json();
 
-    assert.equal(retrievedBooking.status, "paid");
+    assert.equal(retrievedBooking.status, "refunded");
+    assert.equal(retrievedBooking.refundedAmountCents, 500000);  } finally {
+    await stopServer(server);
+  }
+});
+
+test("A paid booking can be cancelled with a 50% refund", async () => {
+  const clock = createClock("2027-03-05T17:00:00Z");
+  const { server, baseUrl } = await startServer({ clock });
+
+  try {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "organizer-50"
+      },
+      body: JSON.stringify({
+        title: "Lagos Tech Meetup",
+        city: "Lagos",
+        venue: "Landmark Centre",
+        startsAt: "2027-03-08T17:00:00Z"
+      })
+    });
+
+    const event = await eventResponse.json();
+
+    const tierResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "organizer-50"
+        },
+        body: JSON.stringify({
+          name: "General Admission",
+          priceCents: 500000,
+          capacity: 100
+        })
+      }
+    );
+
+    const tier = await tierResponse.json();
+
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
+      method: "POST",
+      headers: { "x-user-id": "organizer-50" }
+    });
+
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-50"
+      },
+      body: JSON.stringify({ tierId: tier.id, quantity: 1 })
+    });
+
+    const booking = await bookingResponse.json();
+
+    const paymentResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "attendee-50"
+        },
+        body: JSON.stringify({ paymentToken: "tok_success" })
+      }
+    );
+
+    assert.equal(paymentResponse.status, 200);
+
+    const cancelResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/cancel`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "attendee-50" }
+      }
+    );
+
+    const cancelledBooking = await cancelResponse.json();
+
+    assert.equal(cancelResponse.status, 200);
+    assert.equal(cancelledBooking.status, "refunded");
+    assert.equal(cancelledBooking.refundedAmountCents, 250000);
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("A paid booking cancelled one day before the event receives no refund", async () => {
+  const clock = createClock("2027-03-14T17:00:00Z");
+  const { server, baseUrl } = await startServer({ clock });
+
+  try {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "organizer-zero"
+      },
+      body: JSON.stringify({
+        title: "Lagos Tech Meetup",
+        city: "Lagos",
+        venue: "Landmark Centre",
+        startsAt: "2027-03-15T17:00:00Z"
+      })
+    });
+
+    const event = await eventResponse.json();
+
+    const tierResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "organizer-zero"
+        },
+        body: JSON.stringify({
+          name: "General Admission",
+          priceCents: 500000,
+          capacity: 1
+        })
+      }
+    );
+
+    const tier = await tierResponse.json();
+
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
+      method: "POST",
+      headers: { "x-user-id": "organizer-zero" }
+    });
+
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-zero"
+      },
+      body: JSON.stringify({ tierId: tier.id, quantity: 1 })
+    });
+
+    const booking = await bookingResponse.json();
+
+    const paymentResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "attendee-zero"
+        },
+        body: JSON.stringify({ paymentToken: "tok_success" })
+      }
+    );
+
+    assert.equal(paymentResponse.status, 200);
+
+    const cancelResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/cancel`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "attendee-zero" }
+      }
+    );
+
+    const cancelledBooking = await cancelResponse.json();
+
+    assert.equal(cancelResponse.status, 200);
+    assert.equal(cancelledBooking.status, "cancelled");
+    assert.equal(cancelledBooking.refundedAmountCents, 0);
+
+    const eventDetailsResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}`
+    );
+
+    const eventDetails = await eventDetailsResponse.json();
+
+    assert.equal(eventDetails.tiers[0].seatsLeft, 1);
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("A paid booking cannot be cancelled twice or release seats twice", async () => {
+  const clock = createClock("2027-03-05T17:00:00Z");
+  let refundCount = 0;
+
+  const { server, baseUrl } = await startServer({
+    clock,
+    paymentGateway: {
+      async charge() {
+        return {
+          status: "succeeded",
+          transactionId: "mock_double_cancel_transaction"
+        };
+      },
+      async refund({ amountCents }) {
+        refundCount += 1;
+
+        return {
+          status: "succeeded",
+          refundTransactionId: "mock_double_cancel_refund",
+          amountCents
+        };
+      }
+    }
+  });
+
+  try {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "organizer-double"
+      },
+      body: JSON.stringify({
+        title: "Lagos Tech Meetup",
+        city: "Lagos",
+        venue: "Landmark Centre",
+        startsAt: "2027-03-15T17:00:00Z"
+      })
+    });
+
+    const event = await eventResponse.json();
+
+    const tierResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "organizer-double"
+        },
+        body: JSON.stringify({
+          name: "General Admission",
+          priceCents: 500000,
+          capacity: 1
+        })
+      }
+    );
+
+    const tier = await tierResponse.json();
+
+    await testFetch(`${baseUrl}/api/events/${event.id}/publish`, {
+      method: "POST",
+      headers: { "x-user-id": "organizer-double" }
+    });
+
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-double"
+      },
+      body: JSON.stringify({ tierId: tier.id, quantity: 1 })
+    });
+
+    const booking = await bookingResponse.json();
+
+    const paymentResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "attendee-double"
+        },
+        body: JSON.stringify({ paymentToken: "tok_success" })
+      }
+    );
+
+    assert.equal(paymentResponse.status, 200);
+
+    const cancelUrl = `${baseUrl}/api/bookings/${booking.reference}/cancel`;
+    const cancelOptions = {
+      method: "POST",
+      headers: { "x-user-id": "attendee-double" }
+    };
+
+    const firstCancel = await testFetch(cancelUrl, cancelOptions);
+    const firstResult = await firstCancel.json();
+
+    assert.equal(firstCancel.status, 200);
+    assert.equal(firstResult.status, "refunded");
+    assert.equal(refundCount, 1);
+
+    const secondCancel = await testFetch(cancelUrl, cancelOptions);
+    const secondResult = await secondCancel.json();
+
+    assert.equal(secondCancel.status, 409);
+    assert.equal(secondResult.error.code, "INVALID_STATE");
+    assert.equal(refundCount, 1);
+
+    const eventDetailsResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}`
+    );
+
+    const eventDetails = await eventDetailsResponse.json();
+
+    assert.equal(eventDetails.tiers[0].seatsLeft, 1);
   } finally {
     await stopServer(server);
   }
@@ -1355,6 +1665,248 @@ test("GET /api/events returns summaries without tiers for multiple events", asyn
       assert.ok(eventIds.includes(event.id));
       assert.equal(Object.hasOwn(event, "tiers"), false);
     }
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("an expired pending booking cannot be paid through the API", async () => {
+  const clock = createClock("2027-03-05T17:00:00.000Z");
+  const repository = createMemoryRepository();
+  const { server, baseUrl } = await startServer({ clock, repository });
+
+  try {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "organizer-expiry"
+      },
+      body: JSON.stringify({
+        title: "Lagos Tech Meetup",
+        city: "Lagos",
+        venue: "Landmark Centre",
+        startsAt: "2027-03-15T17:00:00.000Z"
+      })
+    });
+    const event = await eventResponse.json();
+
+    const tierResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "organizer-expiry"
+        },
+        body: JSON.stringify({
+          name: "General Admission",
+          priceCents: 500000,
+          capacity: 2
+        })
+      }
+    );
+    assert.equal(tierResponse.status, 201);
+    const tier = await tierResponse.json();
+
+    const publishResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/publish`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "organizer-expiry" }
+      }
+    );
+    assert.equal(publishResponse.status, 200);
+
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-expiry"
+      },
+      body: JSON.stringify({
+        tierId: tier.id,
+        quantity: 1
+      })
+    });
+
+    const booking = await bookingResponse.json();
+    assert.equal(bookingResponse.status, 201);
+    assert.equal(booking.status, "pending");
+
+    clock.set("2027-03-05T17:07:00.000Z");
+
+    const expireBookings = createMaintenanceJob(repository, { clock });
+    const expiryResult = await expireBookings();
+
+    assert.equal(expiryResult.expiredCount, 1);
+
+    const paymentResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "attendee-expiry"
+        },
+        body: JSON.stringify({ paymentToken: "test-payment-token" })
+      }
+    );
+
+    const paymentResult = await paymentResponse.json();
+
+    assert.equal(paymentResponse.status, 409);
+    assert.equal(paymentResult.error.code, "BOOKING_EXPIRED");
+  } finally {
+    await stopServer(server);
+  }
+});
+
+
+test("waitlist API accepts sold-out tiers and rejects duplicate entries", async () => {
+  const clock = createClock("2027-03-05T17:00:00Z");
+  const { server, baseUrl } = await startServer({ clock });
+
+  try {
+    const eventResponse = await testFetch(`${baseUrl}/api/events`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "organizer-waitlist-api"
+      },
+      body: JSON.stringify({
+        title: "Waitlist API Test",
+        city: "Lagos",
+        venue: "Test Venue",
+        startsAt: "2027-03-15T17:00:00Z"
+      })
+    });
+
+    const event = await eventResponse.json();
+    assert.equal(eventResponse.status, 201);
+
+    const tierResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-user-id": "organizer-waitlist-api"
+        },
+        body: JSON.stringify({
+          name: "Single Seat",
+          priceCents: 5000,
+          capacity: 1
+        })
+      }
+    );
+
+    const tier = await tierResponse.json();
+    assert.equal(tierResponse.status, 201);
+
+    const publishResponse = await testFetch(
+      `${baseUrl}/api/events/${event.id}/publish`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "organizer-waitlist-api" }
+      }
+    );
+    assert.equal(publishResponse.status, 200);
+
+    const availableResponse = await testFetch(`${baseUrl}/api/waitlist`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-waitlist-available"
+      },
+      body: JSON.stringify({ tierId: tier.id })
+    });
+
+    const availableError = await availableResponse.json();
+    assert.equal(availableResponse.status, 409);
+    assert.equal(availableError.error.code, "NOT_SOLD_OUT");
+
+    const bookingResponse = await testFetch(`${baseUrl}/api/bookings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-waitlist-booker"
+      },
+      body: JSON.stringify({
+        tierId: tier.id,
+        quantity: 1
+      })
+    });
+    const booking = await bookingResponse.json();
+    assert.equal(bookingResponse.status, 201);
+
+    const joinOptions = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": "attendee-waitlist-next"
+      },
+      body: JSON.stringify({ tierId: tier.id })
+    };
+
+    const joinResponse = await testFetch(
+      `${baseUrl}/api/waitlist`,
+      joinOptions
+    );
+    const entry = await joinResponse.json();
+
+    assert.equal(joinResponse.status, 201);
+    assert.equal(entry.status, "waiting");
+    assert.equal(entry.tierId, tier.id);
+
+    const duplicateResponse = await testFetch(
+      `${baseUrl}/api/waitlist`,
+      joinOptions
+    );
+    const duplicateError = await duplicateResponse.json();
+
+    assert.equal(duplicateResponse.status, 409);
+    assert.equal(duplicateError.error.code, "ALREADY_ON_WAITLIST");
+
+    const mineResponse = await testFetch(
+      `${baseUrl}/api/waitlist/mine`,
+      { headers: { "x-user-id": "attendee-waitlist-next" } }
+    );
+    const mine = await mineResponse.json();
+
+    assert.equal(mineResponse.status, 200);
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].id, entry.id);
+    assert.equal(mine[0].status, "waiting");
+
+    const cancelResponse = await testFetch(
+      `${baseUrl}/api/bookings/${booking.reference}/cancel`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "attendee-waitlist-booker" }
+      }
+    );
+    assert.equal(cancelResponse.status, 200);
+
+    const offeredResponse = await testFetch(
+      `${baseUrl}/api/waitlist/mine`,
+      { headers: { "x-user-id": "attendee-waitlist-next" } }
+    );
+    const offeredEntries = await offeredResponse.json();
+
+    assert.equal(offeredResponse.status, 200);
+    assert.equal(offeredEntries[0].status, "offered");
+
+    const declineResponse = await testFetch(
+      `${baseUrl}/api/waitlist/${entry.id}/decline`,
+      {
+        method: "POST",
+        headers: { "x-user-id": "attendee-waitlist-next" }
+      }
+    );
+
+    assert.equal(declineResponse.status, 200);
+    assert.deepEqual(await declineResponse.json(), { ok: true });
   } finally {
     await stopServer(server);
   }

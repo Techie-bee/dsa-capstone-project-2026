@@ -329,6 +329,25 @@ test("joinWaitlist adds people to the queue in FIFO order", () => {
   assert.equal(queue.size, 0);
 });
 
+test("joinWaitlist rejects the same attendee joining twice", () => {
+  const { store, tier } = createTestSetup(1);
+
+  bookTickets(store, {
+    tierId: tier.id,
+    attendeeId: "attendee-001",
+    quantity: 1
+  });
+
+  joinWaitlist(store, tier.id, "attendee-002");
+
+  assert.throws(
+    () => joinWaitlist(store, tier.id, "attendee-002"),
+    (error) => error.code === "ALREADY_ON_WAITLIST"
+  );
+
+  assert.equal(store.waitlists.get(tier.id).size, 1);
+});
+
 test("joinWaitlist rejects an unknown ticket tier", () => {
   const { store } = createTestSetup();
 
