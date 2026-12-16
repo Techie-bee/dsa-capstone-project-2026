@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+
 export function createMockPaymentGateway() {
   return {
     async charge({ paymentToken, amountCents }) {
@@ -10,14 +11,10 @@ export function createMockPaymentGateway() {
         throw new TypeError("Invalid payment details");
       }
 
-      // Simulate a declined payment.
       if (paymentToken === "tok_declined") {
-        return {
-          status: "declined"
-        };
+        return { status: "declined" };
       }
 
-      // Simulate a successful payment.
       if (paymentToken === "tok_success") {
         return {
           status: "succeeded",
@@ -25,9 +22,24 @@ export function createMockPaymentGateway() {
         };
       }
 
-      // Reject any unrecognised test token.
+      return { status: "declined" };
+    },
+
+    async refund({ transactionId, amountCents }) {
+      if (
+        typeof transactionId !== "string" ||
+        !transactionId.trim() ||
+        !Number.isSafeInteger(amountCents) ||
+        amountCents < 0
+      ) {
+        throw new TypeError("Invalid refund details");
+      }
+
       return {
-        status: "declined"
+        status: "succeeded",
+        refundId: `mock_refund_${randomUUID()}`,
+        originalTransactionId: transactionId,
+        amountCents
       };
     }
   };

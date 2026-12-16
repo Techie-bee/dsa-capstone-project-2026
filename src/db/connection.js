@@ -24,6 +24,67 @@ export function createDatabase(
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec(schema);
 
+  // Migrate older waitlist tables to support the cancelled status.
+  const waitlistTable = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'waitlist_entries'"
+  ).get();
+
+  if (waitlistTable && !waitlistTable.sql.includes("'cancelled'")) {
+    db.exec("BEGIN IMMEDIATE");
+
+    try {
+      db.exec("DROP INDEX IF EXISTS idx_waitlist_tier_status_sequence");
+      db.exec("DROP INDEX IF EXISTS idx_waitlist_attendee_status");
+      db.exec("ALTER TABLE waitlist_entries RENAME TO waitlist_entries_legacy");
+
+      db.exec(`
+        CREATE TABLE waitlist_entries (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL,
+          tier_id TEXT NOT NULL,
+          attendee_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'waiting'
+            CHECK (status IN ('waiting', 'offered', 'accepted', 'declined', 'expired', 'cancelled')),
+          joined_at TEXT NOT NULL,
+          sequence INTEGER NOT NULL,
+          offer_expires_at TEXT,
+          FOREIGN KEY (event_id) REFERENCES events(id),
+          FOREIGN KEY (tier_id) REFERENCES ticket_tiers(id),
+          FOREIGN KEY (attendee_id) REFERENCES users(id),
+          UNIQUE (tier_id, sequence)
+        )
+      `);
+
+      db.exec(`
+        INSERT INTO waitlist_entries (
+          id, event_id, tier_id, attendee_id, status,
+          joined_at, sequence, offer_expires_at
+        )
+        SELECT
+          id, event_id, tier_id, attendee_id, status,
+          joined_at, sequence, offer_expires_at
+        FROM waitlist_entries_legacy
+      `);
+
+      db.exec("DROP TABLE waitlist_entries_legacy");
+
+      db.exec(`
+        CREATE INDEX idx_waitlist_tier_status_sequence
+        ON waitlist_entries(tier_id, status, sequence)
+      `);
+
+      db.exec(`
+        CREATE INDEX idx_waitlist_attendee_status
+        ON waitlist_entries(attendee_id, status)
+      `);
+
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   // Add authentication fields to databases created before Build 7.
   const userColumns = db.prepare(
     "PRAGMA table_info(users)"
@@ -64,6 +125,24 @@ export function createDatabase(
       ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0
       CHECK (is_free IN (0, 1))
     `);
+  }
+
+  const bookingColumns = db.prepare(
+    "PRAGMA table_info(bookings)"
+  ).all();
+
+  if (!bookingColumns.some((column) => column.name === "checked_in_at")) {
+    db.exec("ALTER TABLE bookings ADD COLUMN checked_in_at TEXT");
+  }
+
+  if (!bookingColumns.some((column) => column.name === "refund_amount_cents")) {
+    db.exec(
+      "ALTER TABLE bookings ADD COLUMN refund_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (refund_amount_cents >= 0)"
+    );
+  }
+
+  if (!bookingColumns.some((column) => column.name === "refund_transaction_id")) {
+    db.exec("ALTER TABLE bookings ADD COLUMN refund_transaction_id TEXT");
   }
 
   return db;

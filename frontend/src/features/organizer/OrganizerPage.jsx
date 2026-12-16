@@ -15,6 +15,15 @@ export default function OrganizerPage() {
       qc.invalidateQueries({ queryKey: ['cities'] });
     },
   });
+
+  const removeEvent = useMutation({
+    mutationFn: (id) => api.deleteEvent(id),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['organizer-events'] });
+      qc.invalidateQueries({ queryKey: ['events'] });
+      qc.invalidateQueries({ queryKey: ['cities'] });
+    },
+  });
   if (isPending) return <Loading />;
   return (
     <section>
@@ -34,7 +43,7 @@ export default function OrganizerPage() {
             <caption className="sr">Ticket types for {e.title}</caption>
             <thead><tr><th scope="col">Ticket type</th><th scope="col">Price</th><th scope="col">Sold</th><th scope="col">Fill</th></tr></thead>
             <tbody>
-              {e.tiers.map((t) => (
+              {(e.tiers ?? []).map((t) => (
                 <tr key={t.id}>
                   <th scope="row">{t.name}</th><td>{formatNaira(t.priceCents)}</td><td>{t.sold} / {t.capacity}</td>
                   <td><meter min="0" max={t.capacity} value={t.sold} aria-label={`${t.name} sold`} /></td>
@@ -49,7 +58,20 @@ export default function OrganizerPage() {
               onClick={() => toggle.mutate({ id: e.id, published: !e.published })}>
               {e.published ? 'Unpublish' : 'Publish'}
             </button>
+            <button
+              className="btn danger"
+              disabled={removeEvent.isPending && removeEvent.variables === e.id}
+              onClick={() => {
+                const confirmed = window.confirm(
+                  `Delete "${e.title}"? This cannot be undone. Events with bookings cannot be deleted.`
+                );
+                if (confirmed) removeEvent.mutate(e.id);
+              }}
+            >
+              {removeEvent.isPending && removeEvent.variables === e.id ? 'Deleting…' : 'Delete'}
+            </button>
           </div>
+          <ErrorNotice error={removeEvent.variables === e.id ? removeEvent.error : null} />
         </article>
       ))}
     </section>

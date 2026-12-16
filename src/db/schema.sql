@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   paid_at TEXT,
   cancelled_at TEXT,
+  refund_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (refund_amount_cents >= 0),
   transaction_id TEXT,
+  refund_transaction_id TEXT,
   FOREIGN KEY (event_id) REFERENCES events(id),
   FOREIGN KEY (tier_id) REFERENCES ticket_tiers(id),
   FOREIGN KEY (attendee_id) REFERENCES users(id)
@@ -71,3 +73,26 @@ CREATE INDEX IF NOT EXISTS idx_bookings_tier
 
 CREATE INDEX IF NOT EXISTS idx_bookings_attendee
   ON bookings(attendee_id);
+
+
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  tier_id TEXT NOT NULL,
+  attendee_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting'
+    CHECK (status IN ('waiting', 'offered', 'accepted', 'declined', 'expired', 'cancelled')),
+  joined_at TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  offer_expires_at TEXT,
+  FOREIGN KEY (event_id) REFERENCES events(id),
+  FOREIGN KEY (tier_id) REFERENCES ticket_tiers(id),
+  FOREIGN KEY (attendee_id) REFERENCES users(id),
+  UNIQUE (tier_id, sequence)
+);
+
+CREATE INDEX IF NOT EXISTS idx_waitlist_tier_status_sequence
+  ON waitlist_entries(tier_id, status, sequence);
+
+CREATE INDEX IF NOT EXISTS idx_waitlist_attendee_status
+  ON waitlist_entries(attendee_id, status);

@@ -2,7 +2,6 @@ import { useState, useTransition } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthActions } from './AuthContext.jsx';
 import { ErrorNotice } from '../shared/Notice.jsx';
-import { apiMode } from '../api/client.js';
 import { getRoleRedirect } from '../lib/roleHome.js';
 
 
@@ -46,9 +45,7 @@ export default function AuthPage({ mode }) {
         <button className="btn" disabled={pending}>{pending ? 'Please wait…' : isSignup ? 'Create account' : 'Log in'}</button>
       </form>
       <p>{isSignup ? <>Already registered? <Link to="/login" state={{ from }}>Log in</Link></> : <>New here? <Link to="/signup" state={{ from }}>Create an account</Link></>}</p>
-      {apiMode === 'mock' && (
-        <p className="muted">Demo logins (password: <code>password</code>): <code>ada@example.com</code> attendee, <code>organizer@example.com</code>, <code>staff@example.com</code>.</p>
-      )}
+      <p className="muted">Demo logins (password: <code>password</code>): <code>attendee@example.com</code> attendee, <code>organizer@example.com</code> organizer, <code>staff@example.com</code> staff.</p>
     </section>
   );
 }

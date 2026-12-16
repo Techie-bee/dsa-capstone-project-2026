@@ -100,7 +100,8 @@ export function createEventService(repository) {
     typeof repository.getAllEvents !== "function" ||
     typeof repository.getTiersForEvent !== "function" ||
     typeof repository.saveEvent !== "function" ||
-    typeof repository.saveTier !== "function"
+    typeof repository.saveTier !== "function" ||
+    typeof repository.deleteEvent !== "function"
   ) {
     throw new TypeError("A valid repository is required");
   }
@@ -171,6 +172,137 @@ export function createEventService(repository) {
       return toApiEvent(event);
     },
 
+    async update(userId, eventId, eventData) {
+      const organizerId = requireUser(userId);
+      const event = await repository.getEvent(eventId);
+
+      if (!event) {
+        throw new DomainError("Event not found", "NOT_FOUND");
+      }
+
+      requireEventOwner(event, organizerId);
+
+      if (
+        !eventData ||
+        typeof eventData !== "object" ||
+        Array.isArray(eventData)
+      ) {
+        throw new DomainError("Event information must be an object", "VALIDATION");
+      }
+
+      const { title, city, venue, isFree = event.isFree } = eventData;
+      const date = eventData.startsAt;
+
+      if (
+        typeof title !== "string" || !title.trim() ||
+        typeof city !== "string" || !city.trim() ||
+        typeof venue !== "string" || !venue.trim() ||
+        !isValidDate(date) ||
+        typeof isFree !== "boolean"
+      ) {
+        throw new DomainError(
+          "A valid title, city, venue and date are required",
+          "VALIDATION"
+        );
+      }
+
+      const existingTiers = await repository.getTiersForEvent(eventId);
+      const existingById = new Map(existingTiers.map((tier) => [tier.id, tier]));
+
+      if (eventData.tiers !== undefined && !Array.isArray(eventData.tiers)) {
+        throw new DomainError("Ticket tiers must be an array", "VALIDATION");
+      }
+
+      const updatedTiers = [];
+
+      for (const tierData of eventData.tiers ?? []) {
+        if (
+          !tierData ||
+          typeof tierData !== "object" ||
+          Array.isArray(tierData)
+        ) {
+          throw new DomainError("Invalid ticket tier information", "VALIDATION");
+        }
+
+        const { id, name, priceCents, capacity } = tierData;
+
+        if (
+          typeof name !== "string" || !name.trim() ||
+          !Number.isSafeInteger(priceCents) || priceCents < 0 ||
+          !Number.isSafeInteger(capacity) || capacity < 1
+        ) {
+          throw new DomainError(
+            "A valid ticket name, price and capacity are required",
+            "VALIDATION"
+          );
+        }
+
+        let tier;
+
+        if (id !== undefined && id !== null) {
+          tier = existingById.get(id);
+
+          if (!tier) {
+            throw new DomainError(
+              "Ticket tier does not belong to this event",
+              "FORBIDDEN"
+            );
+          }
+
+          if (capacity < tier.sold) {
+            throw new DomainError(
+              "Capacity cannot be lower than tickets already sold",
+              "INVALID_STATE"
+            );
+          }
+
+          tier = {
+            ...tier,
+            name: name.trim(),
+            priceCents,
+            capacity,
+            seatsLeft: capacity - tier.sold
+          };
+        } else {
+          tier = {
+            id: newId(),
+            eventId,
+            name: name.trim(),
+            priceCents,
+            capacity,
+            sold: 0,
+            seatsLeft: capacity
+          };
+        }
+
+        await repository.saveTier(tier);
+        updatedTiers.push(tier);
+      }
+
+      const submittedIds = new Set(
+        updatedTiers.map((tier) => tier.id)
+      );
+
+      for (const tier of existingTiers) {
+        if (!submittedIds.has(tier.id)) {
+          updatedTiers.push(tier);
+        }
+      }
+
+      event.title = title.trim();
+      event.city = city.trim();
+      event.venue = venue.trim();
+      event.date = date;
+      event.isFree = isFree;
+
+      await repository.saveEvent(event);
+
+      return toApiEvent(
+        createEventSummary(event, updatedTiers),
+        true
+      );
+    },
+
     async addTicketTier(userId, eventId, tierData) {
       const organizerId = requireUser(userId);
       const event = await repository.getEvent(eventId);
@@ -235,17 +367,24 @@ export function createEventService(repository) {
 
       const tiers = await repository.getTiersForEvent(eventId);
 
-      if (tiers.length === 0) {
-        throw new DomainError(
-          "An event must have at least one ticket tier before publishing",
-          "INVALID_STATE"
-        );
-      }
-
       event.status = "published";
       await repository.saveEvent(event);
 
       return toApiEvent(createEventSummary(event, tiers));
+    },
+
+    async delete(userId, eventId) {
+      const organizerId = requireUser(userId);
+      const event = await repository.getEvent(eventId);
+
+      if (!event) {
+        throw new DomainError("Event not found", "NOT_FOUND");
+      }
+
+      requireEventOwner(event, organizerId);
+      await repository.deleteEvent(eventId);
+
+      return { id: eventId, deleted: true };
     },
 
     async unpublish(userId, eventId) {
@@ -264,6 +403,20 @@ export function createEventService(repository) {
       const tiers = await repository.getTiersForEvent(eventId);
 
       return toApiEvent(createEventSummary(event, tiers));
+    },
+
+    async listForOrganizer(userId) {
+      const organizerId = requireUser(userId);
+      const events = await repository.getAllEvents();
+      const results = [];
+
+      for (const event of events) {
+        if (event.organizerId !== organizerId) continue;
+        const tiers = await repository.getTiersForEvent(event.id);
+        results.push(toApiEvent(createEventSummary(event, tiers), true));
+      }
+
+      return results;
     },
 
     async search(criteria = {}, sortBy = "date") {

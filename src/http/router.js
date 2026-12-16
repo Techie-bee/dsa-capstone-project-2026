@@ -34,6 +34,10 @@ export class Router {
     return this.add("POST", path, handler);
   }
 
+  put(path, handler) {
+    return this.add("PUT", path, handler);
+  }
+
   // Finds a matching route and extracts its parameters.
   match(method, pathname) {
     const requestMethod = method.toUpperCase();
