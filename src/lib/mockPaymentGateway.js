@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export function createMockPaymentGateway() {
+  const refunds = new Map();
+
   return {
     async charge({ paymentToken, amountCents }) {
       if (
@@ -41,6 +43,10 @@ export function createMockPaymentGateway() {
         originalTransactionId: transactionId,
         amountCents
       };
+
+      refunds.set(idempotencyKey, result);
+
+      return result;
     }
   };
 }

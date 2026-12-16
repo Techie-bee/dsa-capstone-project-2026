@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS ticket_tiers (
   price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
   capacity INTEGER NOT NULL CHECK (capacity > 0),
   sold INTEGER NOT NULL DEFAULT 0,
-  CHECK (sold >= 0 AND sold <= capacity),
+  held INTEGER NOT NULL DEFAULT 0 CHECK (held >= 0),
+  CHECK (sold + held <= capacity),
   FOREIGN KEY (event_id) REFERENCES events(id)
 );
 

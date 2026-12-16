@@ -337,7 +337,8 @@ export function createSqliteRepository(databasePath) {
         priceCents: row.price_cents,
         capacity: row.capacity,
         sold: row.sold,
-        seatsLeft: row.capacity - row.sold
+        held: row.held ?? 0,
+        seatsLeft: row.capacity - row.sold - (row.held ?? 0)
       } : null;
     },
 
@@ -355,7 +356,8 @@ export function createSqliteRepository(databasePath) {
         priceCents: row.price_cents,
         capacity: row.capacity,
         sold: row.sold,
-        seatsLeft: row.capacity - row.sold
+        held: row.held ?? 0,
+        seatsLeft: row.capacity - row.sold - (row.held ?? 0)
       }));
     },
 
@@ -372,7 +374,8 @@ export function createSqliteRepository(databasePath) {
         priceCents: row.price_cents,
         capacity: row.capacity,
         sold: row.sold,
-        seatsLeft: row.capacity - row.sold
+        held: row.held ?? 0,
+        seatsLeft: row.capacity - row.sold - (row.held ?? 0)
       }));
     },
 
@@ -384,27 +387,31 @@ export function createSqliteRepository(databasePath) {
           name,
           price_cents,
           capacity,
-          sold
+          sold,
+          held
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           event_id = excluded.event_id,
           name = excluded.name,
           price_cents = excluded.price_cents,
           capacity = excluded.capacity,
-          sold = excluded.sold
+          sold = excluded.sold,
+          held = excluded.held
       `).run(
         tier.id,
         tier.eventId,
         tier.name,
         tier.priceCents,
         tier.capacity,
-        tier.sold
+        tier.sold,
+        tier.held ?? 0
       );
 
       return {
         ...tier,
-        seatsLeft: tier.capacity - tier.sold
+        held: tier.held ?? 0,
+        seatsLeft: tier.capacity - tier.sold - (tier.held ?? 0)
       };
     },
 
@@ -536,7 +543,8 @@ export function createSqliteRepository(databasePath) {
     async createBookingWithSeatReservation({
       tierId,
       attendeeId,
-      quantity
+      quantity,
+      createdAt = new Date().toISOString()
     }) {
       if (
         !Number.isInteger(quantity) ||
@@ -569,7 +577,7 @@ export function createSqliteRepository(databasePath) {
           UPDATE ticket_tiers
           SET sold = sold + ?
           WHERE id = ?
-          AND sold + ? <= capacity
+          AND sold + held + ? <= capacity
         `).run(quantity, tierId, quantity);
 
         if (result.changes === 0) {
@@ -591,7 +599,7 @@ export function createSqliteRepository(databasePath) {
           unitPriceCents: tierRow.price_cents,
           totalCents: tierRow.price_cents * quantity,
           status: "pending",
-          createdAt: new Date().toISOString(),
+          createdAt,
           paidAt: null,
           cancelledAt: null,
           transactionId: null,
@@ -612,9 +620,10 @@ export function createSqliteRepository(databasePath) {
             created_at,
             paid_at,
             cancelled_at,
-            transaction_id
+            transaction_id,
+            expired_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           booking.id,
           booking.reference,
@@ -626,6 +635,7 @@ export function createSqliteRepository(databasePath) {
           booking.totalCents,
           booking.status,
           booking.createdAt,
+          null,
           null,
           null,
           null

@@ -92,6 +92,7 @@ you write anything.
    after the deadline).
 
 5. src/jobs/maintenance.js: cancel pending bookings older than the hold time
+
    and release their seats, then offer the freed seats to the waitlist. Tests
    call the job directly. The server runs it with setInterval.
 

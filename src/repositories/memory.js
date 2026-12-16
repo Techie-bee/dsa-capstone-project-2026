@@ -203,12 +203,14 @@ export function createMemoryRepository() {
     async createBookingWithSeatReservation({
       tierId,
       attendeeId,
-      quantity
+      quantity,
+      createdAt = new Date().toISOString()
     }) {
       const booking = bookTickets(store, {
         tierId,
         attendeeId,
-        quantity
+        quantity,
+        createdAt
       });
 
       return booking;

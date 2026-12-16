@@ -37,7 +37,12 @@ function toApiBooking(booking) {
   };
 }
 
-export function createBookingService(repository, paymentGateway) {
+export function createBookingService(
+  repository,
+  paymentGateway,
+  clock = systemClock,
+  seatService = null
+) {
   if (
     !repository ||
     typeof repository.getTier !== "function" ||
@@ -45,13 +50,17 @@ export function createBookingService(repository, paymentGateway) {
     typeof repository.getBookingByReference !== "function" ||
     typeof repository.createBookingWithSeatReservation !== "function" ||
     typeof repository.cancelBookingWithSeatRelease !== "function" ||
+    typeof repository.cancelPaidBookingWithSeatRelease !== "function" ||
     typeof repository.saveBooking !== "function" ||
     typeof repository.getAllBookings !== "function" ||
     typeof repository.expireBookingWithSeatRelease !== "function" ||
     !paymentGateway ||
-    typeof paymentGateway.charge !== "function"
+    typeof paymentGateway.charge !== "function" ||
+    !clock ||
+    typeof clock.now !== "function" ||
+    (seatService && typeof seatService.offerFreedSeats !== "function")
   ) {
-    throw new TypeError("A valid repository and payment gateway are required");
+    throw new TypeError("A valid repository, payment gateway and clock are required");
   }
 
   async function presentBooking(booking) {
@@ -98,7 +107,8 @@ export function createBookingService(repository, paymentGateway) {
       const booking = await repository.createBookingWithSeatReservation({
         tierId: bookingData.tierId,
         attendeeId,
-        quantity: bookingData?.quantity
+        quantity: bookingData?.quantity,
+        createdAt: clock.now().toISOString()
       });
 
       return presentBooking(booking);
@@ -117,6 +127,71 @@ export function createBookingService(repository, paymentGateway) {
       }
 
       return current;
+    },
+
+    async getMine(userId) {
+      const attendeeId = requireUser(userId);
+      const bookings = await repository.getAllBookings();
+
+      const mine = bookings
+        .filter((booking) => booking.attendeeId === attendeeId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+      return Promise.all(mine.map(async (booking) => {
+        const [event, tier] = await Promise.all([
+          repository.getEvent(booking.eventId),
+          repository.getTier(booking.tierId)
+        ]);
+
+        return {
+          ...toApiBooking(booking),
+          eventTitle: event?.title ?? "",
+          tierName: tier?.name ?? ""
+        };
+      }));
+    },
+
+    async previewRefund(userId, reference) {
+      const attendeeId = requireUser(userId);
+      const booking = await repository.getBookingByReference(reference);
+
+      if (!booking) {
+        throw new DomainError("Booking not found", "NOT_FOUND");
+      }
+
+      if (booking.attendeeId !== attendeeId) {
+        throw new DomainError(
+          "You are not allowed to access this booking",
+          "FORBIDDEN"
+        );
+      }
+
+      let refundAmountCents = 0;
+
+      if (booking.status === BOOKING_STATES.PAID) {
+        const event = await repository.getEvent(booking.eventId);
+
+        if (!event) {
+          throw new DomainError("Event not found", "NOT_FOUND");
+        }
+
+        refundAmountCents = calculateRefund({
+          amountCents: booking.totalCents,
+          startsAt: event.date,
+          now: clock.now()
+        });
+      }
+
+      const percent = booking.totalCents > 0
+        ? Math.floor(refundAmountCents * 100 / booking.totalCents)
+        : 0;
+
+      return {
+        bookingId: booking.reference,
+        refundKobo: refundAmountCents,
+        percent,
+        serverNow: clock.now().toISOString()
+      };
     },
 
     async getByReference(userId, reference) {

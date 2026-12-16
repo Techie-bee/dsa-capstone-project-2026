@@ -165,7 +165,7 @@ export function bookTickets(store, bookingData) {
     );
   }
 
-  const { tierId, attendeeId, quantity } = bookingData;
+  const { tierId, attendeeId, quantity, createdAt = new Date().toISOString() } = bookingData;
   const tier = store.tiers.get(tierId);
 
   if (!tier) {
@@ -217,7 +217,8 @@ export function bookTickets(store, bookingData) {
     unitPriceCents: tier.priceCents,
     totalCents,
     status: "pending",
-    createdAt: new Date().toISOString()
+    createdAt,
+    expiredAt: null
   };
 
   tier.sold += quantity;
@@ -314,6 +315,13 @@ export function joinWaitlist(store, tierId, attendeeId) {
   if (!queue) {
     queue = new WaitlistQueue();
     store.waitlists.set(tierId, queue);
+  }
+
+  if (queue.contains((entry) => entry.attendeeId === attendeeId.trim())) {
+    throw new DomainError(
+      "Attendee is already on the waitlist",
+      "ALREADY_ON_WAITLIST"
+    );
   }
 
   const entry = {

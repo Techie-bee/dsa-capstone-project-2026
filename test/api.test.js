@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 
 import { createApp } from "../src/http/app.js";
 
+import { createClock } from "../src/lib/clock.js";
+import { createMemoryRepository } from "../src/repositories/memory.js";
+import { createMaintenanceJob } from "../src/jobs/maintenance.js";
+
+
 process.env.JWT_SECRET ||= "build-7-test-secret-that-is-long-enough-123456";
 process.env.TICKET_TOKEN_SECRET ||= "build-9-test-ticket-secret-that-is-long-enough-123456";
 
@@ -167,8 +172,8 @@ test("PUT /api/organizer/events/:id updates an event and adds a ticket tier", as
 });
 
 test("POST /api/events creates a draft event", async () => {
-  const { server, baseUrl } = await startServer();
-
+  const clock = createClock("2027-03-05T17:00:00Z");
+  const { server, baseUrl } = await startServer({ clock });
   try {
     const response = await testFetch(`${baseUrl}/api/events`, {
       method: "POST",

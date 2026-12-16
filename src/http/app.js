@@ -397,6 +397,39 @@ function createRouter(eventService, bookingService, authService, checkinService,
     sendJson(response, 200, booking);
   });
 
+  // Join the waitlist for a sold-out ticket tier.
+  router.post("/api/waitlist", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entry = await waitlistService.join(user.id, request.body);
+    sendJson(response, 201, entry);
+  });
+
+  // List the authenticated attendee's waitlist entries.
+  router.get("/api/waitlist/mine", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const entries = await waitlistService.mine(user.id);
+    sendJson(response, 200, entries);
+  });
+
+  // Accept a ticket offer from the waitlist.
+  router.post("/api/waitlist/:id/accept", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const booking = await waitlistService.accept(user.id, params.id);
+    sendJson(response, 201, booking);
+  });
+
+  router.post("/api/waitlist/:id/decline", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+    const result = await waitlistService.decline(user.id, params.id);
+    sendJson(response, 200, result);
+  });
+
   return router;
 }
 
@@ -476,9 +509,15 @@ export function createApp(options = {}) {
   const eventService = createEventService(repository);
   const authService = createAuthService(repository);
 
+  const clock = options.clock || systemClock;
+  const seatService = options.seatService || createSeatService(repository, { clock });
+  const waitlistService = createWaitlistService(repository, seatService, { clock });
+
   const bookingService = createBookingService(
     repository,
-    paymentGateway
+    paymentGateway,
+    clock,
+    seatService
   );
 
   const checkinService = createCheckinService(repository);
