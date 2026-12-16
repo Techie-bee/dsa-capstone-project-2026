@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createBookingService } from "../src/services/bookingService.js";
 
+process.env.TICKET_TOKEN_SECRET ||= "build-9-test-ticket-secret-that-is-long-enough-123456";
+
 test("expired booking cannot be paid and its seats are released", async () => {
   const repository = createMemoryRepository();
   let paymentGatewayCalled = false;

@@ -31,6 +31,7 @@ export function createSqliteRepository(databasePath) {
       createdAt: row.created_at,
       paidAt: row.paid_at,
       cancelledAt: row.cancelled_at,
+      expiredAt: row.expired_at ?? null,
       refundAmountCents: row.refund_amount_cents ?? 0,
       transactionId: row.transaction_id,
       refundTransactionId: row.refund_transaction_id ?? null,
@@ -91,7 +92,7 @@ export function createSqliteRepository(databasePath) {
     }
   }
 
-  function expireWaitlistOffers(now) {
+  function expireWaitlistOffersInternal(now) {
     const expiredOffers = db.prepare(`
       SELECT id, tier_id
       FROM waitlist_entries
@@ -471,6 +472,18 @@ export function createSqliteRepository(databasePath) {
       return toBooking(row);
     },
 
+    async expireWaitlistOffers(now = new Date().toISOString()) {
+      db.exec("BEGIN IMMEDIATE");
+
+      try {
+        expireWaitlistOffersInternal(now);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+
     async getAllBookings() {
       const rows = db.prepare(`
         SELECT *
@@ -674,9 +687,9 @@ export function createSqliteRepository(databasePath) {
 
         const update = db.prepare(`
           UPDATE bookings
-          SET status = 'cancelled', cancelled_at = ?
+          SET status = 'cancelled', cancelled_at = ?, expired_at = ?
           WHERE id = ? AND status = 'pending'
-        `).run(now, bookingId);
+        `).run(now, now, bookingId);
 
         if (update.changes !== 1) {
           throw new DomainError("Booking is no longer pending", "INVALID_STATE");
@@ -692,7 +705,7 @@ export function createSqliteRepository(databasePath) {
           throw new DomainError("Unable to restore ticket inventory", "INVALID_STATE");
         }
 
-        expireWaitlistOffers(now);
+        expireWaitlistOffersInternal(now);
         promoteWaitlist(booking.tierId, now);
 
         const updatedRow = db.prepare(
@@ -738,7 +751,7 @@ export function createSqliteRepository(databasePath) {
           throw new DomainError("Invalid refund amount", "VALIDATION");
         }
 
-        const cancellationTime = new Date().toISOString();
+        const cancellationTime = refund.cancelledAt ?? new Date().toISOString();
 
         const updateBooking = db.prepare(`
           UPDATE bookings
@@ -780,7 +793,7 @@ export function createSqliteRepository(databasePath) {
           );
         }
 
-        expireWaitlistOffers(cancellationTime);
+        expireWaitlistOffersInternal(cancellationTime);
         promoteWaitlist(bookingRow.tier_id, cancellationTime);
 
         const cancelledBooking = db.prepare(`
@@ -903,7 +916,7 @@ export function createSqliteRepository(databasePath) {
       db.exec("BEGIN IMMEDIATE");
 
       try {
-        expireWaitlistOffers(now);
+        expireWaitlistOffersInternal(now);
 
         const rows = db.prepare(`
           SELECT
@@ -963,7 +976,7 @@ export function createSqliteRepository(databasePath) {
       db.exec("BEGIN IMMEDIATE");
 
       try {
-        expireWaitlistOffers(now);
+        expireWaitlistOffersInternal(now);
 
         const entry = db.prepare(
           "SELECT * FROM waitlist_entries WHERE id = ?"
@@ -1076,7 +1089,7 @@ export function createSqliteRepository(databasePath) {
       db.exec("BEGIN IMMEDIATE");
 
       try {
-        expireWaitlistOffers(now);
+        expireWaitlistOffersInternal(now);
 
         const entry = db.prepare(
           "SELECT * FROM waitlist_entries WHERE id = ?"
@@ -1120,7 +1133,7 @@ export function createSqliteRepository(databasePath) {
       db.exec("BEGIN IMMEDIATE");
 
       try {
-        expireWaitlistOffers(now);
+        expireWaitlistOffersInternal(now);
 
         const entry = db.prepare(
           "SELECT * FROM waitlist_entries WHERE id = ?"

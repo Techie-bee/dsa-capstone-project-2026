@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   paid_at TEXT,
   cancelled_at TEXT,
+  expired_at TEXT,
   refund_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (refund_amount_cents >= 0),
   transaction_id TEXT,
   refund_transaction_id TEXT,

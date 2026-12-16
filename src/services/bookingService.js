@@ -5,6 +5,7 @@ import {
 
 import { DomainError } from "../domain/errors.js";
 import { signTicketToken } from "../lib/ticketToken.js";
+import { systemClock } from "../lib/clock.js";
 
 const HOLD_MS = 420000;
 
@@ -37,12 +38,7 @@ function toApiBooking(booking) {
   };
 }
 
-export function createBookingService(
-  repository,
-  paymentGateway,
-  clock = systemClock,
-  seatService = null
-) {
+export function createBookingService(repository, paymentGateway, clock = systemClock) {
   if (
     !repository ||
     typeof repository.getTier !== "function" ||
@@ -50,15 +46,13 @@ export function createBookingService(
     typeof repository.getBookingByReference !== "function" ||
     typeof repository.createBookingWithSeatReservation !== "function" ||
     typeof repository.cancelBookingWithSeatRelease !== "function" ||
-    typeof repository.cancelPaidBookingWithSeatRelease !== "function" ||
     typeof repository.saveBooking !== "function" ||
     typeof repository.getAllBookings !== "function" ||
     typeof repository.expireBookingWithSeatRelease !== "function" ||
     !paymentGateway ||
     typeof paymentGateway.charge !== "function" ||
     !clock ||
-    typeof clock.now !== "function" ||
-    (seatService && typeof seatService.offerFreedSeats !== "function")
+    typeof clock.now !== "function"
   ) {
     throw new TypeError("A valid repository, payment gateway and clock are required");
   }

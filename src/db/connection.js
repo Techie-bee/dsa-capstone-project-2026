@@ -127,9 +127,24 @@ export function createDatabase(
     `);
   }
 
+  // Add the held column to ticket tiers created before seat-hold support.
+  const tierColumns = db.prepare(
+    "PRAGMA table_info(ticket_tiers)"
+  ).all();
+
+  if (!tierColumns.some((column) => column.name === "held")) {
+    db.exec(
+      "ALTER TABLE ticket_tiers ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held >= 0)"
+    );
+  }
+
   const bookingColumns = db.prepare(
     "PRAGMA table_info(bookings)"
   ).all();
+
+  if (!bookingColumns.some((column) => column.name === "expired_at")) {
+    db.exec("ALTER TABLE bookings ADD COLUMN expired_at TEXT");
+  }
 
   if (!bookingColumns.some((column) => column.name === "checked_in_at")) {
     db.exec("ALTER TABLE bookings ADD COLUMN checked_in_at TEXT");

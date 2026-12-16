@@ -253,7 +253,12 @@ export function cancelBooking(store, bookingId, refund = {}) {
   }
 
   booking.status = "cancelled";
-  booking.cancelledAt = new Date().toISOString();
+  booking.cancelledAt = refund.cancelledAt ?? new Date().toISOString();
+
+  if (refund.expiredAt) {
+    booking.expiredAt = refund.expiredAt;
+  }
+
   booking.refundAmountCents = refund.refundAmountCents ?? 0;
   booking.refundTransactionId = refund.refundTransactionId ?? null;
 

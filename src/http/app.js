@@ -21,6 +21,7 @@ import { requireUser, requireRole } from "./guards.js";
 import { createMockPaymentGateway } from "../lib/mockPaymentGateway.js";
 import { setSecurityHeaders } from "./securityHeaders.js";
 import { createRateLimiter } from "../lib/rateLimit.js";
+import { systemClock } from "../lib/clock.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(
   new URL("../../public/", import.meta.url)
@@ -510,18 +511,15 @@ export function createApp(options = {}) {
   const authService = createAuthService(repository);
 
   const clock = options.clock || systemClock;
-  const seatService = options.seatService || createSeatService(repository, { clock });
-  const waitlistService = createWaitlistService(repository, seatService, { clock });
+  const waitlistService = createWaitlistService(repository);
 
   const bookingService = createBookingService(
     repository,
     paymentGateway,
-    clock,
-    seatService
+    clock
   );
 
   const checkinService = createCheckinService(repository);
-  const waitlistService = createWaitlistService(repository);
 
   const router = createRouter(
     eventService,

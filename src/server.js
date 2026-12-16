@@ -2,22 +2,17 @@ import { createApp } from "./http/app.js";
 import { config } from "./config.js";
 import { createSqliteRepository } from "./repositories/sqlite.js";
 import { createMaintenanceJob } from "./jobs/maintenance.js";
-import { createSeatService } from "./services/seatService.js";
 import { systemClock } from "./lib/clock.js";
 
 // Create the SQLite database repository.
 const repository = createSqliteRepository();
 const clock = systemClock;
 
-// Share one seat service between the API and maintenance job.
-const seatService = createSeatService(repository, { clock });
-
-// Pass shared services into the application.
-const server = createApp({ repository, clock, seatService });
+// Pass the repository and clock into the application.
+const server = createApp({ repository, clock });
 
 const expirePendingBookings = createMaintenanceJob(repository, {
-  clock,
-  seatService
+  clock
 });
 
 async function runMaintenance() {
@@ -36,7 +31,7 @@ async function runMaintenance() {
   }
 }
 
-// Check for expired bookings and offers at startup and every 30 seconds.
+// Check for expired pending bookings and waitlist offers at startup and every 30 seconds.
 void runMaintenance();
 
 const maintenanceInterval = setInterval(() => {

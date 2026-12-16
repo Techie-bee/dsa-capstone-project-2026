@@ -46,7 +46,7 @@ export function createMemoryRepository() {
     }
   }
 
-  function expireWaitlistOffers(now) {
+  function expireWaitlistOffersInternal(now) {
     for (const [tierId, queue] of store.waitlists) {
       const tier = store.tiers.get(tierId);
       if (!tier) continue;
@@ -186,6 +186,10 @@ export function createMemoryRepository() {
       return store.bookingsByReference.get(normalizedReference) ?? null;
     },
 
+    async expireWaitlistOffers(now = new Date().toISOString()) {
+      expireWaitlistOffersInternal(now);
+    },
+
     async getAllBookings() {
       return [...store.bookings.values()];
     },
@@ -278,7 +282,7 @@ export function createMemoryRepository() {
     },
 
     async getMyWaitlist(attendeeId, now = new Date().toISOString()) {
-      expireWaitlistOffers(now);
+      expireWaitlistOffersInternal(now);
 
       const entries = [];
       for (const [tierId, queue] of store.waitlists) {
@@ -320,7 +324,7 @@ export function createMemoryRepository() {
       attendeeId,
       now = new Date().toISOString()
     }) {
-      expireWaitlistOffers(now);
+      expireWaitlistOffersInternal(now);
 
       const entry = [...store.waitlists.values()]
         .flat()
@@ -376,7 +380,7 @@ export function createMemoryRepository() {
       attendeeId,
       now = new Date().toISOString()
     }) {
-      expireWaitlistOffers(now);
+      expireWaitlistOffersInternal(now);
 
       const entry = [...store.waitlists.values()]
         .flat()
@@ -403,7 +407,7 @@ export function createMemoryRepository() {
       attendeeId,
       now = new Date().toISOString()
     }) {
-      expireWaitlistOffers(now);
+      expireWaitlistOffersInternal(now);
 
       const entry = [...store.waitlists.values()]
         .flat()
@@ -485,9 +489,10 @@ export function createMemoryRepository() {
 
       const cancelledBooking = cancelBooking(store, bookingId);
       cancelledBooking.cancelledAt = now;
+      cancelledBooking.expiredAt = now;
       store.bookings.set(bookingId, cancelledBooking);
 
-      expireWaitlistOffers(now);
+      expireWaitlistOffersInternal(now);
       promoteWaitlist(booking.tierId, now);
 
       return { booking: cancelledBooking, expired: true };
@@ -500,8 +505,9 @@ export function createMemoryRepository() {
       }
 
       const cancelled = cancelBooking(store, bookingId, refund);
-      const now = new Date().toISOString();
-      expireWaitlistOffers(now);
+      const now = refund.cancelledAt ?? new Date().toISOString();
+      cancelled.cancelledAt = now;
+      expireWaitlistOffersInternal(now);
       promoteWaitlist(booking.tierId, now);
       return cancelled;
     }

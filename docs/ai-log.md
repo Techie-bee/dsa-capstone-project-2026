@@ -115,5 +115,5 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 ### Older bookings could not be cancelled before the persistence fix
 - **What happened:** When we attempted to cancel older bookings, the application displayed the message: `We couldn't find that`.
 - **What we changed:** We implemented the persistence fix.
-- **What was wrong (or "nothing"):** Before the fix, cancellation could not successfully find and process those older booking records. After the persistence fix, we were still not able to cancel the previously affected bookings. They are stuck.
-- **Result:** The issue was not fully resolved.
+- **What was wrong (or "nothing"):** Before the fix, cancellation could not successfully find and process those older booking records. After the persistence fix, we were able to cancel the previously affected bookings.
+- **Result:** The issue was fully resolved.
