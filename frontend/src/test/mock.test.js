@@ -132,3 +132,107 @@ describe('organizer events', () => {
     expect(await api.organizerEvents()).toHaveLength(0);
   });
 });
+
+
+describe('mock staff check-in', () => {
+  const asStaff = (api) => api.login({
+    email: 'staff@example.com',
+    password: 'password'
+  });
+
+  it('checks in a paid booking using its booking reference', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 1 });
+    await api.pay({ bookingId: booking.id, card });
+    await asStaff(api);
+
+    await expect(api.scan({
+      eventId: 'e1',
+      ticketReference: booking.ref
+    })).resolves.toMatchObject({ result: 'VALID' });
+  });
+
+  it('normalizes spaces and lowercase letters in a booking reference', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 1 });
+    await api.pay({ bookingId: booking.id, card });
+    await asStaff(api);
+
+    await expect(api.scan({
+      eventId: 'e1',
+      ticketReference: `  ${booking.ref.toLowerCase()}  `
+    })).resolves.toMatchObject({ result: 'VALID' });
+  });
+
+  it('rejects an unknown booking reference', async () => {
+    const { api } = setup();
+    await asStaff(api);
+
+    await expect(api.scan({
+      eventId: 'e1',
+      ticketReference: 'BK-UNKNOWN'
+    })).resolves.toMatchObject({ result: 'FORGED' });
+  });
+
+  it('rejects a booking that has not been paid', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 1 });
+    await asStaff(api);
+
+    await expect(api.scan({
+      eventId: 'e1',
+      ticketReference: booking.ref
+    })).resolves.toMatchObject({ result: 'FORGED' });
+  });
+
+  it('rejects a booking reference after that booking has been checked in', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 2 });
+    await api.pay({ bookingId: booking.id, card });
+    await asStaff(api);
+
+    await api.scan({ eventId: 'e1', ticketReference: booking.ref });
+
+    await expect(api.scan({
+      eventId: 'e1',
+      ticketReference: booking.ref
+    })).resolves.toMatchObject({ result: 'ALREADY_USED' });
+  });
+
+  it('checks in an individual ticket using its ticket ID', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 2 });
+    const paidBooking = await api.pay({ bookingId: booking.id, card });
+    await asStaff(api);
+
+    const firstTicketId = paidBooking.tickets[0].id;
+    const secondTicketId = paidBooking.tickets[1].id;
+
+    await expect(api.scan({ eventId: 'e1', ticketId: firstTicketId })).resolves.toMatchObject({ result: 'VALID' });
+    await expect(api.scan({ eventId: 'e1', ticketId: firstTicketId })).resolves.toMatchObject({ result: 'ALREADY_USED' });
+    await expect(api.scan({ eventId: 'e1', ticketId: secondTicketId })).resolves.toMatchObject({ result: 'VALID' });
+  });
+
+  it('rejects an unknown ticket ID', async () => {
+    const { api } = setup();
+    await asStaff(api);
+    await expect(api.scan({ eventId: 'e1', ticketId: 'tk-unknown' })).resolves.toMatchObject({ result: 'FORGED' });
+  });
+  it('continues to accept valid signed QR ticket payloads', async () => {
+    const { api } = setup();
+    await api.login({ email: 'ada@example.com', password: 'password' });
+    const booking = await api.book({ eventId: 'e1', tierId: 't1', quantity: 1 });
+    const paidBooking = await api.pay({ bookingId: booking.id, card });
+    await asStaff(api);
+
+    await expect(api.scan({
+      eventId: 'e1',
+      payload: paidBooking.tickets[0].payload
+    })).resolves.toMatchObject({ result: 'VALID' });
+  });
+});

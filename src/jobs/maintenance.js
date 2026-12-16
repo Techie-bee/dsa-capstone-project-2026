@@ -7,22 +7,18 @@ export function createMaintenanceJob(
   repository,
   {
     clock = systemClock,
-    holdDurationMs = DEFAULT_HOLD_DURATION_MS,
-    seatService = null
+    holdDurationMs = DEFAULT_HOLD_DURATION_MS
   } = {}
 ) {
   if (
     !repository ||
     typeof repository.getAllBookings !== "function" ||
     typeof repository.cancelBookingWithSeatRelease !== "function" ||
+    typeof repository.expireWaitlistOffers !== "function" ||
     !clock ||
     typeof clock.now !== "function" ||
     !Number.isSafeInteger(holdDurationMs) ||
-    holdDurationMs <= 0 ||
-    (seatService && (
-      typeof seatService.offerFreedSeats !== "function" ||
-      typeof seatService.processExpiredOffers !== "function"
-    ))
+    holdDurationMs <= 0
   ) {
     throw new TypeError("A valid repository, clock and hold duration are required");
   }
@@ -34,6 +30,8 @@ export function createMaintenanceJob(
     if (Number.isNaN(nowMs)) {
       throw new TypeError("The maintenance clock returned an invalid date");
     }
+
+    await repository.expireWaitlistOffers(now.toISOString());
 
     const bookings = await repository.getAllBookings();
     const expiredBookings = [];
@@ -64,10 +62,6 @@ export function createMaintenanceJob(
           );
 
         expiredBookings.push(expiredBooking);
-
-        if (seatService) {
-          await seatService.offerFreedSeats(expiredBooking.tierId);
-        }
       } catch (error) {
         if (
           error instanceof DomainError &&
@@ -80,15 +74,9 @@ export function createMaintenanceJob(
       }
     }
 
-    const expiredOffers = seatService
-      ? await seatService.processExpiredOffers()
-      : [];
-
     return {
       expiredCount: expiredBookings.length,
-      expiredBookings,
-      expiredOfferCount: expiredOffers.length,
-      expiredOffers
+      expiredBookings
     };
   };
 }

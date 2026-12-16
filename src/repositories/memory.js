@@ -15,6 +15,58 @@ export function createMemoryRepository() {
     waitlists: new Map()
   };
 
+  const WAITLIST_OFFER_MS = 2 * 60 * 1000;
+
+  function getQueue(tierId) {
+    let queue = store.waitlists.get(tierId);
+    if (!queue) {
+      queue = [];
+      store.waitlists.set(tierId, queue);
+    }
+    return queue;
+  }
+
+  function promoteWaitlist(tierId, now) {
+    const tier = store.tiers.get(tierId);
+    if (!tier) return;
+
+    const queue = getQueue(tierId);
+
+    while (tier.seatsLeft > 0) {
+      const next = queue.find((entry) => entry.status === "waiting");
+      if (!next) return;
+
+      next.status = "offered";
+      next.offerExpiresAt = new Date(
+        Date.parse(now) + WAITLIST_OFFER_MS
+      ).toISOString();
+
+      tier.sold += 1;
+      tier.seatsLeft -= 1;
+    }
+  }
+
+  function expireWaitlistOffersInternal(now) {
+    for (const [tierId, queue] of store.waitlists) {
+      const tier = store.tiers.get(tierId);
+      if (!tier) continue;
+
+      for (const entry of queue) {
+        if (
+          entry.status === "offered" &&
+          entry.offerExpiresAt &&
+          Date.parse(entry.offerExpiresAt) <= Date.parse(now)
+        ) {
+          entry.status = "expired";
+          tier.sold -= 1;
+          tier.seatsLeft += 1;
+        }
+      }
+
+      promoteWaitlist(tierId, now);
+    }
+  }
+
   return {
     // Temporary bridge for our existing domain functions.
     getDomainStore() {
@@ -71,6 +123,34 @@ export function createMemoryRepository() {
       return event;
     },
 
+    async deleteEvent(id) {
+      const event = store.events.get(id);
+
+      if (!event) {
+        throw new DomainError("Event not found", "NOT_FOUND");
+      }
+
+      const hasBookings = [...store.bookings.values()].some(
+        (booking) => booking.eventId === id
+      );
+
+      if (hasBookings) {
+        throw new DomainError(
+          "Cannot delete an event with existing bookings",
+          "INVALID_STATE"
+        );
+      }
+
+      for (const [tierId, tier] of store.tiers) {
+        if (tier.eventId === id) {
+          store.tiers.delete(tierId);
+        }
+      }
+
+      store.events.delete(id);
+      return true;
+    },
+
     // Ticket tiers
     async getTier(id) {
       return store.tiers.get(id) ?? null;
@@ -106,6 +186,10 @@ export function createMemoryRepository() {
       return store.bookingsByReference.get(normalizedReference) ?? null;
     },
 
+    async expireWaitlistOffers(now = new Date().toISOString()) {
+      expireWaitlistOffersInternal(now);
+    },
+
     async getAllBookings() {
       return [...store.bookings.values()];
     },
@@ -136,167 +220,154 @@ export function createMemoryRepository() {
       return booking;
     },
 
-    async cancelBookingWithSeatRelease(bookingId, options) {
-      return cancelBooking(store, bookingId, options);
-    },
+    async joinWaitlist({
+      eventId,
+      tierId,
+      attendeeId,
+      now = new Date().toISOString()
+    }) {
+      const event = store.events.get(eventId);
+      if (!event) {
+        throw new DomainError("Event not found", "NOT_FOUND");
+      }
+      if (event.status !== "published") {
+        throw new DomainError("Event is not available", "INVALID_STATE");
+      }
 
-    // Waitlist
-    async joinWaitlist({ tierId, attendeeId, joinedAt = new Date().toISOString(), quantity = 1 }) {
       const tier = store.tiers.get(tierId);
-      if (!tier) throw new DomainError("Ticket tier not found", "NOT_FOUND");
-
-      const held = tier.held ?? 0;
-      const available = tier.capacity - (tier.sold ?? 0) - held;
-      if (available > 0) {
+      if (!tier || tier.eventId !== eventId) {
+        throw new DomainError("Ticket tier not found", "NOT_FOUND");
+      }
+      if (tier.seatsLeft > 0) {
         throw new DomainError("Tickets are still available", "NOT_SOLD_OUT");
       }
 
-      if ([...store.waitlists.values()].some(
-        (entry) => entry.tierId === tierId &&
+      const existingBooking = [...store.bookings.values()].find(
+        (booking) =>
+          booking.attendeeId === attendeeId &&
+          booking.eventId === eventId &&
+          ["pending", "paid", "checked_in"].includes(booking.status)
+      );
+      if (existingBooking) {
+        throw new DomainError(
+          "You already have a booking for this event",
+          "DUPLICATE"
+        );
+      }
+
+      const queue = getQueue(tierId);
+      const duplicate = queue.find(
+        (entry) =>
           entry.attendeeId === attendeeId &&
           ["waiting", "offered"].includes(entry.status)
-      )) {
-        throw new DomainError("Attendee is already on the waitlist", "ALREADY_ON_WAITLIST");
+      );
+      if (duplicate) {
+        throw new DomainError(
+          "You are already on this ticket tier's waitlist",
+          "DUPLICATE"
+        );
       }
 
       const entry = {
-        id: newId(), tierId, attendeeId,
-        status: "waiting", joinedAt, offerExpiresAt: null, quantity
+        id: newId(),
+        eventId,
+        tierId,
+        attendeeId,
+        status: "waiting",
+        joinedAt: now,
+        sequence: queue.length + 1
       };
-      store.waitlists.set(entry.id, entry);
+      queue.push(entry);
       return entry;
     },
 
-    async getWaitlistEntriesForAttendee(attendeeId) {
-      return [...store.waitlists.values()]
-        .filter((entry) => entry.attendeeId === attendeeId)
-        .sort((a, b) => b.joinedAt.localeCompare(a.joinedAt))
-        .map((entry) => {
-          const tier = store.tiers.get(entry.tierId);
-          const event = tier ? store.events.get(tier.eventId) : null;
-          const queue = [...store.waitlists.values()]
-            .filter((item) => item.tierId === entry.tierId && item.status === "waiting")
-            .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt));
-          return {
-            ...entry,
+    async getMyWaitlist(attendeeId, now = new Date().toISOString()) {
+      expireWaitlistOffersInternal(now);
+
+      const entries = [];
+      for (const [tierId, queue] of store.waitlists) {
+        const waiting = queue.filter((entry) => entry.status === "waiting");
+
+        for (const entry of queue) {
+          if (entry.attendeeId !== attendeeId) continue;
+
+          const event = store.events.get(entry.eventId);
+          const tier = store.tiers.get(tierId);
+
+          entries.push({
+            id: entry.id,
+            eventId: entry.eventId,
+            tierId: entry.tierId,
             eventTitle: event?.title ?? "",
             tierName: tier?.name ?? "",
-            position: entry.status === "waiting"
-              ? queue.findIndex((item) => item.id === entry.id) + 1
-              : null
-          };
-        });
-    },
-
-    async declineWaitlistOffer(entryId) {
-      const entry = store.waitlists.get(entryId);
-      if (!entry || entry.status !== "offered") {
-        throw new DomainError("Waitlist offer is no longer active", "OFFER_EXPIRED");
+            status: entry.status.toUpperCase(),
+            joinedAt: entry.joinedAt,
+            ...(entry.status === "waiting"
+              ? { position: waiting.indexOf(entry) + 1 }
+              : {}),
+            ...(entry.status === "offered"
+              ? {
+                  offer: {
+                    expiresAt: entry.offerExpiresAt,
+                    serverNow: now
+                  }
+                }
+              : {})
+          });
+        }
       }
-      const tier = store.tiers.get(entry.tierId);
-      if (!tier || (tier.held ?? 0) < entry.quantity) {
-        throw new DomainError("Unable to release offer hold", "INVALID_STATE");
+      return entries;
+    },
+
+    async acceptWaitlistOffer({
+      entryId,
+      attendeeId,
+      now = new Date().toISOString()
+    }) {
+      expireWaitlistOffersInternal(now);
+
+      const entry = [...store.waitlists.values()]
+        .flat()
+        .find((item) => item.id === entryId);
+
+      if (!entry) {
+        throw new DomainError("Waitlist entry not found", "NOT_FOUND");
       }
-      tier.held -= entry.quantity;
-      tier.seatsLeft = tier.capacity - (tier.sold ?? 0) - tier.held;
-      entry.status = "expired";
-      return { id: entry.id, tierId: entry.tierId, quantity: entry.quantity };
-    },
-
-    async getNextWaitlistEntry(tierId) {
-      return [...store.waitlists.values()]
-        .filter((entry) => entry.tierId === tierId && entry.status === "waiting")
-        .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
-        [0] ?? null;
-    },
-
-    async createWaitlistOffer(entryId, expiresAt) {
-      const entry = store.waitlists.get(entryId);
-      if (!entry || entry.status !== "waiting") {
-        throw new DomainError("Waitlist entry is no longer waiting", "INVALID_STATE");
+      if (entry.attendeeId !== attendeeId) {
+        throw new DomainError("You cannot accept this offer", "FORBIDDEN");
       }
-
-      const tier = store.tiers.get(entry.tierId);
-      if (!tier) throw new DomainError("Ticket tier not found", "NOT_FOUND");
-
-      const held = tier.held ?? 0;
-      const sold = tier.sold ?? 0;
-      if (tier.capacity - sold - held < entry.quantity) return null;
-
-      tier.held = held + entry.quantity;
-      tier.seatsLeft = tier.capacity - sold - tier.held;
-      entry.status = "offered";
-      entry.offerExpiresAt = expiresAt;
-      return entry;
-    },
-
-    async getWaitlistEntry(entryId) {
-      return store.waitlists.get(entryId) ?? null;
-    },
-
-    async getExpiredWaitlistOffers(now) {
-      const nowTime = new Date(now).getTime();
-      return [...store.waitlists.values()].filter(
-        (entry) => entry.status === "offered" &&
-          new Date(entry.offerExpiresAt).getTime() <= nowTime
-      );
-    },
-
-    async expireWaitlistOffer(entryId, now) {
-      const entry = store.waitlists.get(entryId);
-      if (!entry || entry.status !== "offered" ||
-          new Date(entry.offerExpiresAt).getTime() > new Date(now).getTime()) {
-        return null;
+      if (entry.status !== "offered") {
+        throw new DomainError("This waitlist offer is no longer available", "INVALID_STATE");
       }
 
       const tier = store.tiers.get(entry.tierId);
-      if (!tier || (tier.held ?? 0) < entry.quantity) {
-        throw new DomainError("Unable to release expired offer hold", "INVALID_STATE");
+      if (!tier) {
+        throw new DomainError("Ticket tier not found", "NOT_FOUND");
       }
 
-      tier.held -= entry.quantity;
-      tier.seatsLeft = tier.capacity - (tier.sold ?? 0) - tier.held;
-      entry.status = "expired";
-      return { id: entry.id, tierId: entry.tierId, quantity: entry.quantity };
-    },
-
-    async acceptWaitlistOffer(entryId, { now = new Date().toISOString(), createdAt = now } = {}) {
-      const entry = store.waitlists.get(entryId);
-      if (!entry || entry.status !== "offered") {
-        throw new DomainError("Waitlist offer has expired", "OFFER_EXPIRED");
-      }
-
-      const tier = store.tiers.get(entry.tierId);
-      if (!tier || (tier.held ?? 0) < entry.quantity) {
-        throw new DomainError("Offer seat hold is missing", "INVALID_STATE");
-      }
-
-      if (new Date(now).getTime() >= new Date(entry.offerExpiresAt).getTime()) {
-        tier.held -= entry.quantity;
-        tier.seatsLeft = tier.capacity - (tier.sold ?? 0) - tier.held;
-        entry.status = "expired";
-        throw new DomainError("Waitlist offer has expired", "OFFER_EXPIRED");
+      let reference = newReference();
+      while (store.bookingsByReference.has(reference)) {
+        reference = newReference();
       }
 
       const booking = {
         id: newId(),
-        reference: newReference(),
-        eventId: tier.eventId,
+        reference,
+        eventId: entry.eventId,
         tierId: entry.tierId,
-        attendeeId: entry.attendeeId,
-        quantity: entry.quantity,
+        attendeeId,
+        quantity: 1,
         unitPriceCents: tier.priceCents,
-        totalCents: tier.priceCents * entry.quantity,
+        totalCents: tier.priceCents,
         status: "pending",
-        createdAt,
+        createdAt: now,
         paidAt: null,
         cancelledAt: null,
-        transactionId: null
+        refundAmountCents: 0,
+        transactionId: null,
+        refundTransactionId: null,
+        checkedInAt: null
       };
-
-      tier.held -= entry.quantity;
-      tier.sold = (tier.sold ?? 0) + entry.quantity;
-      tier.seatsLeft = tier.capacity - tier.sold - tier.held;
 
       entry.status = "accepted";
       store.bookings.set(booking.id, booking);
@@ -304,55 +375,141 @@ export function createMemoryRepository() {
       return booking;
     },
 
-    async cancelPaidBookingWithSeatRelease(
-      bookingId,
-      { refundedAmountCents, refundTransactionId }
-    ) {
-      const booking = store.bookings.get(bookingId);
+    async leaveWaitlist({
+      entryId,
+      attendeeId,
+      now = new Date().toISOString()
+    }) {
+      expireWaitlistOffersInternal(now);
+
+      const entry = [...store.waitlists.values()]
+        .flat()
+        .find((item) => item.id === entryId);
+
+      if (!entry) {
+        throw new DomainError("Waitlist entry not found", "NOT_FOUND");
+      }
+
+      if (entry.attendeeId !== attendeeId) {
+        throw new DomainError("You cannot leave this waitlist entry", "FORBIDDEN");
+      }
+
+      if (entry.status !== "waiting") {
+        throw new DomainError("Only waiting entries can be cancelled", "INVALID_STATE");
+      }
+
+      entry.status = "cancelled";
+      return { ...entry };
+    },
+
+    async declineWaitlistOffer({
+      entryId,
+      attendeeId,
+      now = new Date().toISOString()
+    }) {
+      expireWaitlistOffersInternal(now);
+
+      const entry = [...store.waitlists.values()]
+        .flat()
+        .find((item) => item.id === entryId);
+
+      if (!entry) {
+        throw new DomainError("Waitlist entry not found", "NOT_FOUND");
+      }
+      if (entry.attendeeId !== attendeeId) {
+        throw new DomainError("You cannot decline this offer", "FORBIDDEN");
+      }
+      if (entry.status !== "offered") {
+        throw new DomainError("This waitlist offer is no longer available", "INVALID_STATE");
+      }
+
+      const tier = store.tiers.get(entry.tierId);
+      if (!tier || tier.sold < 1) {
+        throw new DomainError("Unable to release the offered ticket", "INVALID_STATE");
+      }
+
+      entry.status = "declined";
+      tier.sold -= 1;
+      tier.seatsLeft += 1;
+      promoteWaitlist(entry.tierId, now);
+      return { ...entry };
+    },
+
+    async checkInBooking(reference, eventId, checkedInAt) {
+      const normalizedReference = reference.trim().toUpperCase();
+
+      const booking = [...store.bookings.values()].find(
+        (item) => item.reference.toUpperCase() === normalizedReference
+      );
 
       if (!booking) {
-        const error = new Error("Booking not found");
-        error.code = "NOT_FOUND";
-        throw error;
+        return { status: "not_found" };
+      }
+
+      if (booking.eventId !== eventId) {
+        return { status: "wrong_event" };
+      }
+
+      if (booking.status === "checked_in") {
+        return {
+          status: "duplicate",
+          checkedInAt: booking.checkedInAt
+        };
+      }
+
+      if (booking.status === "cancelled" || booking.status === "refunded") {
+        return { status: "cancelled" };
       }
 
       if (booking.status !== "paid") {
-        const error = new Error(
-          "Only paid bookings can use paid cancellation"
-        );
-        error.code = "INVALID_STATE";
-        throw error;
+        return { status: "invalid_state" };
       }
 
-      const tier = store.tiers.get(booking.tierId);
+      booking.status = "checked_in";
+      booking.checkedInAt = checkedInAt;
+      store.bookings.set(booking.id, booking);
 
-      if (!tier) {
-        const error = new Error("Ticket tier not found");
-        error.code = "NOT_FOUND";
-        throw error;
+      return { status: "checked_in", checkedInAt };
+    },
+
+    async expireBookingWithSeatRelease(bookingId, now = new Date().toISOString()) {
+      const booking = store.bookings.get(bookingId);
+
+      if (!booking) {
+        throw new DomainError("Booking not found", "NOT_FOUND");
       }
 
-      if (
-        !Number.isSafeInteger(refundedAmountCents) ||
-        refundedAmountCents < 0 ||
-        refundedAmountCents > booking.totalCents
-      ) {
-        const error = new Error("Invalid refund amount");
-        error.code = "VALIDATION";
-        throw error;
+      const expired =
+        booking.status === "pending" &&
+        Date.parse(now) >= Date.parse(booking.createdAt) + 420000;
+
+      if (!expired) {
+        return { booking, expired: false };
       }
 
-      booking.status = refundedAmountCents > 0
-        ? "refunded"
-        : "cancelled";
-      booking.cancelledAt = new Date().toISOString();
-      booking.refundedAmountCents = refundedAmountCents;
-      booking.refundTransactionId = refundTransactionId ?? null;
+      const cancelledBooking = cancelBooking(store, bookingId);
+      cancelledBooking.cancelledAt = now;
+      cancelledBooking.expiredAt = now;
+      store.bookings.set(bookingId, cancelledBooking);
 
-      tier.sold -= booking.quantity;
-      tier.seatsLeft += booking.quantity;
+      expireWaitlistOffersInternal(now);
+      promoteWaitlist(booking.tierId, now);
 
-      return booking;
+      return { booking: cancelledBooking, expired: true };
+    },
+
+    async cancelBookingWithSeatRelease(bookingId, refund = {}) {
+      const booking = store.bookings.get(bookingId);
+      if (!booking) {
+        throw new DomainError("Booking not found", "NOT_FOUND");
+      }
+
+      const cancelled = cancelBooking(store, bookingId, refund);
+      const now = refund.cancelledAt ?? new Date().toISOString();
+      cancelled.cancelledAt = now;
+      expireWaitlistOffersInternal(now);
+      promoteWaitlist(booking.tierId, now);
+      return cancelled;
     }
   };
 }

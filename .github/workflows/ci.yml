@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Configure test environment
+        run: |
+          echo "TICKET_TOKEN_SECRET=test-ticket-token-secret-for-build-nine-123456" > .env.test
+
+      - name: Run tests
+        run: npm test

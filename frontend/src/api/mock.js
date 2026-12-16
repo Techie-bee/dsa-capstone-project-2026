@@ -334,6 +334,18 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
       return { ok: true };
     }),
 
+    leaveWaitlist: call(({ entryId }) => {
+      const u = requireUser('attendee');
+      const w = waitlist.find((x) => x.id === entryId);
+
+      if (!w) throw new ApiError('NOT_FOUND');
+      if (w.userId !== u.id) throw new ApiError('FORBIDDEN');
+      if (w.status !== 'WAITING') throw new ApiError('INVALID_STATE');
+
+      w.status = 'CANCELLED';
+      return { ok: true };
+    }),
+
     // --- organizer ---
     organizerEvents: call(() => {
       const u = requireUser('organizer');
@@ -380,9 +392,63 @@ export function createMockApi({ latency = 250, clock = () => Date.now() } = {}) 
       const u = requireUser('staff');
       return events.filter((e) => u.assignedEventIds.includes(e.id)).map((e) => ({ id: e.id, title: e.title, startsAt: e.startsAt }));
     }),
-    scan: call(({ eventId, payload }) => {
+    scan: call(({ eventId, payload, ticketReference, ticketId }) => {
       const u = requireUser('staff');
       if (!u.assignedEventIds.includes(eventId)) throw new ApiError('FORBIDDEN');
+
+      // Reject requests that provide multiple check-in credentials.
+      if (ticketReference && ticketId) return { result: 'FORGED' };
+
+      const manualCredential = ticketId ?? ticketReference;
+
+      if (typeof manualCredential === 'string' && manualCredential.trim()) {
+        if (payload) return { result: 'FORGED' };
+
+        const credential = manualCredential.trim().toUpperCase();
+
+        // An individual ticket ID uses only that ticket.
+        if (ticketId) {
+          const ticket = tickets.find(
+            (item) => String(item.id).toUpperCase() === credential
+          );
+
+          if (!ticket) return { result: 'FORGED' };
+          if (ticket.eventId !== eventId) return { result: 'WRONG_EVENT' };
+
+          const booking = bookings.find((item) => item.id === ticket.bookingId);
+          if (!booking || booking.status !== 'PAID') return { result: 'FORGED' };
+          if (ticket.used) return { result: 'ALREADY_USED' };
+
+          ticket.used = true;
+          return { result: 'VALID' };
+        }
+
+        // Preserve booking-reference check-in behaviour.
+        const booking = bookings.find(
+          (b) => b.ref.toUpperCase() === credential
+        );
+
+        if (!booking) return { result: 'FORGED' };
+        if (booking.eventId !== eventId) return { result: 'WRONG_EVENT' };
+        if (booking.status !== 'PAID') return { result: 'FORGED' };
+
+        const bookingTickets = tickets.filter(
+          (ticket) => ticket.bookingId === booking.id
+        );
+
+        if (bookingTickets.length === 0) return { result: 'FORGED' };
+        if (bookingTickets.some((ticket) => ticket.used)) {
+          return { result: 'ALREADY_USED' };
+        }
+
+        bookingTickets.forEach((ticket) => {
+          ticket.used = true;
+        });
+
+        return { result: 'VALID' };
+      }
+
+      // Keep the existing signed QR-ticket validation.
       const [tid, sig] = String(payload ?? '').trim().split('.');
       const k = tickets.find((x) => x.id === tid);
       if (!k || sig !== sign(tid)) return { result: 'FORGED' };

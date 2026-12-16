@@ -14,11 +14,13 @@ import { Router } from "./router.js";
 import { createMemoryRepository } from "../repositories/memory.js";
 import { createEventService } from "../services/eventService.js";
 import { createBookingService } from "../services/bookingService.js";
-import { createSeatService } from "../services/seatService.js";
-import { createWaitlistService } from "../services/waitlistService.js";
+import { createCheckinService } from "../services/checkinService.js";
 import { createAuthService } from "../services/authService.js";
+import { createWaitlistService } from "../services/waitlistService.js";
 import { requireUser, requireRole } from "./guards.js";
 import { createMockPaymentGateway } from "../lib/mockPaymentGateway.js";
+import { setSecurityHeaders } from "./securityHeaders.js";
+import { createRateLimiter } from "../lib/rateLimit.js";
 import { systemClock } from "../lib/clock.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(
@@ -65,13 +67,14 @@ function getErrorStatus(code) {
     NOT_FOUND: 404,
     PAYLOAD_TOO_LARGE: 413,
     SOLD_OUT: 409,
+    NOT_SOLD_OUT: 409,
     INVALID_STATE: 409,
     INVALID_TRANSITION: 409,
-    BOOKING_EXPIRED: 409,
+    HOLD_EXPIRED: 409,
     EMAIL_TAKEN: 409,
-    NOT_SOLD_OUT: 409,
-    ALREADY_ON_WAITLIST: 409,
-    OFFER_EXPIRED: 409
+    INVALID: 400,
+    WRONG_EVENT: 409,
+    DUPLICATE: 409
   };
 
   return statusCodes[code] || 500;
@@ -105,7 +108,7 @@ async function readJsonBody(request) {
   }
 }
 
-function createRouter(eventService, bookingService, authService, waitlistService) {
+function createRouter(eventService, bookingService, authService, checkinService, waitlistService) {
   const router = new Router();
 
   // Register a new account.
@@ -130,6 +133,28 @@ function createRouter(eventService, bookingService, authService, waitlistService
     sendJson(response, 200, {
       status: "ok"
     });
+  });
+
+  // List events belonging to the authenticated organizer.
+  router.get("/api/organizer/events", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+    const events = await eventService.listForOrganizer(user.id);
+    sendJson(response, 200, events);
+  });
+
+  // Update an event owned by the authenticated organizer.
+  router.put("/api/organizer/events/:id", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
+    const event = await eventService.update(
+      user.id,
+      params.id,
+      request.body
+    );
+
+    sendJson(response, 200, event);
   });
 
   // Create an event.
@@ -157,6 +182,15 @@ function createRouter(eventService, bookingService, authService, waitlistService
     );
 
     sendJson(response, 201, tier);
+  });
+
+  // Delete an event owned by the authenticated organizer.
+  router.add("DELETE", "/api/events/:id", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "organizer");
+
+    const result = await eventService.delete(user.id, params.id);
+    sendJson(response, 200, result);
   });
 
   // Publish an event.
@@ -209,10 +243,14 @@ function createRouter(eventService, bookingService, authService, waitlistService
 
   // Get one event and its ticket tiers.
   router.get("/api/events/:id", async (request, response, params) => {
-    const event = await eventService.getById(
-      params.id,
-      undefined
-    );
+    let userId = null;
+
+    if (request.headers.authorization) {
+      const user = await requireUser(request, authService);
+      userId = user.id;
+    }
+
+    const event = await eventService.getById(params.id, userId);
 
     sendJson(response, 200, event);
   });
@@ -230,19 +268,76 @@ function createRouter(eventService, bookingService, authService, waitlistService
     sendJson(response, 201, booking);
   });
 
-  // Get the signed-in attendee's bookings.
+  // Join the waitlist for a sold-out ticket tier.
+  router.post("/api/events/:eventId/waitlist", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entry = await waitlistService.join(
+      user.id,
+      params.eventId,
+      request.body?.tierId
+    );
+
+    sendJson(response, 201, entry);
+  });
+
+  // Get waitlist entries belonging to the signed-in attendee.
+  router.get("/api/waitlist/mine", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entries = await waitlistService.getMine(user.id);
+    sendJson(response, 200, entries);
+  });
+
+  // Accept an available waitlist offer.
+  router.post("/api/waitlist/:entryId/accept", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const booking = await waitlistService.accept(user.id, params.entryId);
+    sendJson(response, 200, booking);
+  });
+
+  // Decline an available waitlist offer.
+  router.post("/api/waitlist/:entryId/decline", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entry = await waitlistService.decline(user.id, params.entryId);
+    sendJson(response, 200, entry);
+  });
+
+  // Leave a waitlist while the entry is still waiting.
+  router.post("/api/waitlist/:entryId/leave", async (request, response, params) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "attendee");
+
+    const entry = await waitlistService.leave(user.id, params.entryId);
+    sendJson(response, 200, entry);
+  });
+
+  // Get all bookings belonging to the signed-in attendee.
   router.get("/api/bookings/mine", async (request, response) => {
     const user = await requireUser(request, authService);
     requireRole(user, "attendee");
+
     const bookings = await bookingService.getMine(user.id);
-    sendJson(response, 200, bookings);
+
+    sendJson(response, 200, { bookings });
   });
 
-  // Preview a booking refund.
+  // Preview the refund available for a booking cancellation.
   router.get("/api/bookings/:reference/refund-preview", async (request, response, params) => {
     const user = await requireUser(request, authService);
     requireRole(user, "attendee");
-    const preview = await bookingService.previewRefund(user.id, params.reference);
+
+    const preview = await bookingService.refundPreview(
+      user.id,
+      params.reference
+    );
+
     sendJson(response, 200, preview);
   });
 
@@ -273,7 +368,23 @@ function createRouter(eventService, bookingService, authService, waitlistService
     sendJson(response, 200, booking);
   });
 
-  // Cancel an unpaid booking.
+  // Check in a paid ticket. Staff members only.
+  router.post("/api/checkin", async (request, response) => {
+    const user = await requireUser(request, authService);
+    requireRole(user, "staff");
+
+    const result = await checkinService.checkIn(
+      user,
+      request.body?.eventId,
+      request.body?.ticketToken,
+      request.body?.ticketReference,
+      request.body?.ticketId
+    );
+
+    sendJson(response, 200, result);
+  });
+
+  // Cancel a booking and process any applicable mock refund.
   router.post("/api/bookings/:reference/cancel", async (request, response, params) => {
     const user = await requireUser(request, authService);
     requireRole(user, "attendee");
@@ -400,20 +511,21 @@ export function createApp(options = {}) {
   const authService = createAuthService(repository);
 
   const clock = options.clock || systemClock;
-  const seatService = options.seatService || createSeatService(repository, { clock });
-  const waitlistService = createWaitlistService(repository, seatService, { clock });
+  const waitlistService = createWaitlistService(repository);
 
   const bookingService = createBookingService(
     repository,
     paymentGateway,
-    clock,
-    seatService
+    clock
   );
+
+  const checkinService = createCheckinService(repository);
 
   const router = createRouter(
     eventService,
     bookingService,
     authService,
+    checkinService,
     waitlistService
   );
 
@@ -421,10 +533,34 @@ export function createApp(options = {}) {
     options.publicDir || DEFAULT_PUBLIC_DIR
   );
 
+  const loginRateLimit = createRateLimiter({ windowMs: 60_000, maxAttempts: 10 });
+  const checkinRateLimit = createRateLimiter({ windowMs: 60_000, maxAttempts: 30 });
+
   return createServer(async (request, response) => {
     try {
+      setSecurityHeaders(response);
+
       const url = new URL(request.url, "http://localhost");
       const pathname = url.pathname;
+
+      const clientIp = request.socket.remoteAddress || "unknown";
+      if (
+        request.method === "POST" &&
+        pathname === "/api/auth/login" &&
+        loginRateLimit(clientIp)
+      ) {
+        sendError(response, 429, "RATE_LIMITED", "Too many login attempts. Please try again later.");
+        return;
+      }
+
+      if (
+        request.method === "POST" &&
+        pathname === "/api/checkin" &&
+        checkinRateLimit(clientIp)
+      ) {
+        sendError(response, 429, "RATE_LIMITED", "Too many check-in attempts. Please try again later.");
+        return;
+      }
 
       if (
         request.method !== "GET" &&

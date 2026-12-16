@@ -95,6 +95,48 @@ test("running expiry job twice does not release seats twice", async () => {
   assert.equal(tier.seatsLeft, 10);
 });
 
+test("maintenance expires waitlist offers and promotes the next attendee", async () => {
+  const { repository, tier, booking, clock } = await createSetup();
+
+  tier.capacity = 2;
+  tier.sold = 1;
+  tier.seatsLeft = 0;
+  booking.quantity = 1;
+
+  const first = await repository.joinWaitlist({
+    eventId: booking.eventId,
+    tierId: tier.id,
+    attendeeId: "waitlist-A",
+    now: clock.now().toISOString()
+  });
+
+  const second = await repository.joinWaitlist({
+    eventId: booking.eventId,
+    tierId: tier.id,
+    attendeeId: "waitlist-B",
+    now: clock.now().toISOString()
+  });
+
+  await repository.cancelBookingWithSeatRelease(booking.id, {
+    cancelledAt: clock.now().toISOString()
+  });
+
+  clock.set("2026-12-15T10:02:00.000Z");
+
+  const runMaintenance = createMaintenanceJob(repository, { clock });
+  const result = await runMaintenance();
+
+  const firstEntries = await repository.getMyWaitlist("waitlist-A", clock.now().toISOString());
+  const secondEntries = await repository.getMyWaitlist("waitlist-B", clock.now().toISOString());
+  const savedTier = await repository.getTier(tier.id);
+
+  assert.equal(result.expiredCount, 0);
+  assert.equal(firstEntries.find((entry) => entry.id === first.id).status, "EXPIRED");
+  assert.equal(secondEntries.find((entry) => entry.id === second.id).status, "OFFERED");
+  assert.equal(savedTier.sold, 1);
+  assert.equal(savedTier.seatsLeft, 0);
+});
+
 test("paid bookings are not expired", async () => {
   const { repository, tier, booking, clock } = await createSetup();
 

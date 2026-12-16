@@ -1,6 +1,9 @@
 import { createSqliteRepository } from "../src/repositories/sqlite.js";
+import { hashPassword } from "../src/lib/password.js";
+import { createDatabase } from "../src/db/connection.js";
 
 const repository = createSqliteRepository();
+const database = createDatabase();
 
 const events = [
   {
@@ -92,6 +95,36 @@ const events = [
 ];
 
 try {
+  const demoUsers = [
+    { id: "seed-organizer-1", email: "organizer@example.com", role: "organizer" },
+    { id: "seed-attendee-1", email: "attendee@example.com", role: "attendee" },
+    { id: "seed-staff-1", email: "staff@example.com", role: "staff" }
+  ];
+
+  for (const user of demoUsers) {
+    const existingUser = await repository.getUserByEmail(user.email);
+
+    if (!existingUser) {
+      const existingId = await repository.getUserById(user.id);
+      const passwordHash = await hashPassword("password");
+
+      if (existingId && !existingId.email) {
+        database.prepare(
+          "UPDATE users SET email = ?, password_hash = ?, role = ? WHERE id = ? AND email IS NULL"
+        ).run(user.email, passwordHash, user.role, user.id);
+        console.log(`Repaired demo account: ${user.email} (${user.role})`);
+      } else {
+        await repository.createUser({
+          ...user,
+          passwordHash
+        });
+        console.log(`Created demo account: ${user.email} (${user.role})`);
+      }
+    } else {
+      console.log(`Demo account already exists: ${user.email}`);
+    }
+  }
+
   const existingBookings = await repository.getAllBookings();
 
   for (const event of events) {

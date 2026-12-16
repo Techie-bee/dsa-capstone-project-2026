@@ -230,11 +230,7 @@ export function bookTickets(store, bookingData) {
   return booking;
 }
 
-export function cancelBooking(
-  store,
-  bookingId,
-  { cancelledAt = new Date().toISOString(), expiredAt = null } = {}
-) {
+export function cancelBooking(store, bookingId, refund = {}) {
   validateStore(store);
 
   const booking = store.bookings.get(bookingId);
@@ -243,9 +239,9 @@ export function cancelBooking(
     throw new DomainError("Booking not found", "NOT_FOUND");
   }
 
-  if (booking.status !== "pending") {
+  if (!["pending", "paid"].includes(booking.status)) {
     throw new DomainError(
-      "Only pending bookings can be cancelled",
+      "This booking cannot be cancelled",
       "INVALID_STATE"
     );
   }
@@ -257,8 +253,14 @@ export function cancelBooking(
   }
 
   booking.status = "cancelled";
-  booking.cancelledAt = cancelledAt;
-  booking.expiredAt = expiredAt;
+  booking.cancelledAt = refund.cancelledAt ?? new Date().toISOString();
+
+  if (refund.expiredAt) {
+    booking.expiredAt = refund.expiredAt;
+  }
+
+  booking.refundAmountCents = refund.refundAmountCents ?? 0;
+  booking.refundTransactionId = refund.refundTransactionId ?? null;
 
   tier.sold -= booking.quantity;
   tier.seatsLeft += booking.quantity;

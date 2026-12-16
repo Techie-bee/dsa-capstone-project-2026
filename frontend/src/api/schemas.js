@@ -34,7 +34,7 @@ export const userSchema = z.object({
 export const bookingSchema = z.object({
   id: z.string(),
   ref: z.string(),
-  status: z.enum(['PENDING_PAYMENT', 'PAID', 'CANCELLED', 'EXPIRED']),
+  status: z.enum(['PENDING_PAYMENT', 'PAID', 'CHECKED_IN', 'CANCELLED', 'EXPIRED']),
   totalKobo: z.number().int(),
   quantity: z.number().int(),
   expiresAt: z.string().optional(),

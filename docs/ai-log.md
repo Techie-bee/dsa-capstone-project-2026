@@ -78,7 +78,42 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 
 ## Build 8
 
-### Prompt 1: Refunds, waitlist, expiry, and backend testing
-- **What I asked:** Help me implement Build 8 according to `docs/build-8.md`, including the controllable clock, refund policy, paid booking cancellation, FIFO waitlist, timed offers, pending booking expiry, maintenance job, and automated tests.
-- **What came back:** JavaScript implementations for refund calculations, booking cancellation and seat release, SQLite and in-memory waitlist operations, waitlist and seat services, pending booking expiry, server maintenance scheduling, and tests.
-- **What was wrong (or "nothing"):** Testing identified seat-count consistency issues in the in-memory repository, which were corrected. An incorrectly escaped quote in the SQLite waitlist index was also corrected. Additional API, service, and SQLite integration tests were added. The final complete test run passed all 149 tests with zero failures. Frontend requirements and the instructor's debugging exercise remain outstanding.
+### Prompt 1: Refunds, waitlist, booking expiry, and backend tests
+- **What I asked:** Help me implement Build 8, including a controllable clock, the time-based refund policy, paid-booking cancellation, exactly-once seat release, FIFO waitlist offers with timed expiry, pending-booking expiry, maintenance jobs, and automated tests.
+- **What came back:** Implementations for the clock, refund policy, mock payment gateway refund, booking cancellation, seat and waitlist services, SQLite and in-memory repository operations, pending-booking expiry, maintenance scheduling, API routes, and automated tests.
+- **What was wrong (or "nothing"):** The in-memory repository initially had a seat-count consistency issue, and a SQLite waitlist-index definition had an incorrectly escaped quote. Both were corrected. The Build 8 backend test run subsequently passed all 149 tests.
+
+### Prompt 2: Build 8 verification and remaining acceptance criteria
+- **What I asked:** Help verify the refund boundaries, repeated cancellation protection, FIFO waitlist order, expired-offer handoff, pending-booking expiry, and the remaining website requirements.
+- **What came back:** Backend test coverage and verification guidance for refund calculations, seat release, waitlist offer expiry, and pending-booking holds. The pending-booking hold duration was set to 7 minutes.
+- **What was wrong (or "nothing"):** The backend test suite passed. At the time of this review, the frontend requirements for refund preview and joining a sold-out tier had not been fully verified, and the instructor's debugging exercise write-up could not be completed because `docs/debugging-exercise.md` was not available. These were recorded as outstanding rather than marked complete.
+
+## Build 9
+
+### Prompt 1: Signed QR tickets, staff check-in, and security
+- **What I asked:** Help me implement Build 9, including HMAC-SHA256 ticket tokens, QR ticket payloads, staff-only check-in, forged and duplicate scan rejection, protection against simultaneous scans, security headers, IP-based rate limiting, environment secret configuration, and automated tests.
+- **What came back:** Ticket-token signing and verification, check-in services and API routes, SQLite and in-memory check-in support, frontend QR and staff check-in integration, security headers, rate limiting, a security checklist, environment example configuration, and a GitHub Actions workflow.
+- **What was wrong (or "nothing"):** The check-in integration needed to support both the existing booking-reference field and the ticketId field. The backend and frontend API handling were aligned, and tests were added for ticket ID validation and individual mock ticket check-in. The implementation preserves signed QR validation and atomic duplicate-scan protection.
+
+### Prompt 2: Security review and automated verification
+- **What I asked:** Help me test forged tokens, wrong-event scans, unauthorized roles, cancelled or refunded bookings, duplicate scans, simultaneous scans, and the automated test workflow.
+- **What came back:** Additional backend and frontend tests, security-related implementation checks, and guidance for verifying the CI workflow.
+- **What was wrong (or "nothing"):** The backend test suite passed all 171 tests. The frontend suite passed all 30 tests, and the frontend production build completed successfully. The GitHub Actions workflow was added for pushes and pull requests, but a successful run on GitHub has not yet been verified. The complete browser demonstration path also remains to be confirmed.
+
+### Prompt 3: Ticket ID check-in extension
+- **What I asked:** Allow staff to check in using a ticket ID as well as a booking reference, and add tests for individual ticket check-in in the mock API.
+- **What came back:** Backend and frontend API support for ticketId, mock support for checking in individual tickets, updated manual check-in input, and tests for valid, repeated, and unknown ticket IDs.
+- **What was wrong (or "nothing"):** The real backend currently uses the booking reference as its synthesized ticket ID, rather than storing separate ticket IDs for every ticket in a multi-ticket booking. The implementation was kept consistent with that existing data model. The frontend test suite passed all 30 tests after the additional mock tests were added.
+
+## Running the project and persistence debugging
+
+### Starting the backend and frontend
+- **Backend:** From the project root, run `npm start`. The backend runs at `http://localhost:3000`.
+- **Frontend:** From the project root, open a second terminal and run `npm run dev --prefix frontend`. Vite serves the frontend at `http://localhost:5173`.
+- **Why this command:** The frontend is a separate Vite application inside the `frontend` directory. Running `npm run dev` from the project root was not the working command. The Vite development server proxies API requests to the backend.
+
+### Older bookings could not be cancelled before the persistence fix
+- **What happened:** When we attempted to cancel older bookings, the application displayed the message: `We couldn't find that`.
+- **What we changed:** We implemented the persistence fix.
+- **What was wrong (or "nothing"):** Before the fix, cancellation could not successfully find and process those older booking records. After the persistence fix, we were able to cancel the previously affected bookings.
+- **Result:** The issue was fully resolved.

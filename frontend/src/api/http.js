@@ -15,16 +15,27 @@ export const ROUTES = {
   myBookings: () => ['GET', '/api/bookings/mine'],
   refundPreview: (id) => ['GET', `/api/bookings/${id}/refund-preview`],
   cancel: ({ bookingId, ...b }) => ['POST', `/api/bookings/${bookingId}/cancel`, b],
-  joinWaitlist: ({ eventId, ...b }) => ['POST', '/api/waitlist', b],
+  joinWaitlist: ({ eventId, ...b }) => ['POST', `/api/events/${eventId}/waitlist`, b],
   myWaitlist: () => ['GET', '/api/waitlist/mine'],
   acceptOffer: ({ entryId }) => ['POST', `/api/waitlist/${entryId}/accept`],
   declineOffer: ({ entryId }) => ['POST', `/api/waitlist/${entryId}/decline`],
+  leaveWaitlist: ({ entryId }) => ['POST', `/api/waitlist/${entryId}/leave`],
   organizerEvents: () => ['GET', '/api/organizer/events'],
-  createEvent: (b) => ['POST', '/api/organizer/events', b],
+  createEvent: (b) => ['POST', '/api/events', b],
+  addTicketTier: ({ eventId, ...b }) => ['POST', `/api/events/${eventId}/tiers`, b],
   updateEvent: ({ id, ...b }) => ['PUT', `/api/organizer/events/${id}`, b],
-  setPublished: ({ id, published }) => ['POST', `/api/organizer/events/${id}/publish`, { published }],
+  setPublished: ({ id, published }) => ['POST', `/api/events/${id}/${published ? 'publish' : 'unpublish'}`],
+  deleteEvent: (id) => ['DELETE', `/api/events/${id}`],
   staffEvents: () => ['GET', '/api/staff/events'],
-  scan: ({ eventId, ...b }) => ['POST', `/api/staff/events/${eventId}/scan`, b],
+  scan: ({ eventId, payload, ticketToken, ticketReference, ticketId }) => [
+    'POST',
+    '/api/checkin',
+    ticketId
+      ? { eventId, ticketId }
+      : ticketReference
+        ? { eventId, ticketReference }
+        : { eventId, ticketToken: ticketToken ?? payload }
+  ],
 };
 
 // ── Normalizers: real backend shape → the mock shape the pages expect ────────
@@ -47,6 +58,7 @@ function normEvent(e) {
   const summaryLeft = num(e.seatsLeft);
   return {
     ...e,
+    published: e.published ?? e.status === 'published',
     category: e.category ?? '',
     // Summary fields for list pages (EventsPage/Landing use these)
     minPriceCents: summaryPrice,
@@ -63,7 +75,8 @@ function normBooking(b) {
     raw === 'CONFIRMED' || raw === 'PAID' ? 'PAID' :
     raw === 'PENDING' || raw === 'PENDING_PAYMENT' ? 'PENDING_PAYMENT' :
     raw === 'CANCELLED' ? 'CANCELLED' :
-    raw === 'EXPIRED' ? 'EXPIRED' : raw;
+    raw === 'EXPIRED' ? 'EXPIRED' :
+    raw === 'CHECKED_IN' ? 'CHECKED_IN' : raw;
 
   // Attach tier name from a known tier if present (resolved in components)
   return {
@@ -74,7 +87,12 @@ function normBooking(b) {
     totalKobo: num(b.totalKobo, b.amountCents, b.totalCents),
     quantity: num(b.quantity) || (Array.isArray(b.tickets) ? b.tickets.length : 1),
     tierName: b.tierName ?? b.tier?.name ?? '',
-    tickets: Array.isArray(b.tickets) ? b.tickets : [],
+    ticketToken: b.ticketToken ?? null,
+    tickets: Array.isArray(b.tickets)
+      ? b.tickets
+      : b.ticketToken
+        ? [{ id: b.reference ?? b.id, payload: b.ticketToken, used: status === 'CHECKED_IN' }]
+        : [],
   };
 }
 
@@ -92,14 +110,15 @@ function normWaitlistEntry(entry) {
 
 const NORMALIZE = {
   listEvents: (r) => (r?.events ?? r ?? []).map(normEvent),
+  organizerEvents: (r) => (r?.events ?? r ?? []).map(normEvent),
   getEvent: normEvent,
+  setPublished: normEvent,
   book: normBooking,
+  acceptOffer: normBooking,
   getBooking: normBooking,
   pay: normBooking,
   cancel: normBooking,
-  myBookings: (r) => (r ?? []).map(normBooking),
-  acceptOffer: normBooking,
-  myWaitlist: (r) => (r ?? []).map(normWaitlistEntry),
+  myBookings: (r) => (r?.bookings ?? r ?? []).map(normBooking),
 };
 
 // Turn whatever shape the server uses for errors into ApiError(code, message, details).

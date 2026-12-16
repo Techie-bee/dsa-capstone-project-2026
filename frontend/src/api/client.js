@@ -10,13 +10,15 @@ import { z } from 'zod';
 //   'mock'           → everything from mock.js (Build 6 behavior)
 // ─────────────────────────────────────────────────────────────────────────────
 const forced = import.meta.env?.VITE_API_MODE;
-const mode = forced ?? 'mock';
+const mode = forced ?? 'hybrid';
 
 // Routes the Build 1–5 backend implements (see docs/api-examples.md).
 const HTTP_BACKED = new Set([
-  'listEvents', 'getEvent', 'book', 'getBooking', 'pay',
-  'myBookings', 'refundPreview', 'cancel',
-  'joinWaitlist', 'myWaitlist', 'acceptOffer', 'declineOffer',
+  'login', 'signup', 'me',
+  'listEvents', 'getEvent', 'book', 'getBooking', 'pay', 'myBookings', 'scan',
+  'organizerEvents', 'createEvent', 'updateEvent', 'addTicketTier', 'setPublished',
+  'deleteEvent', 'refundPreview', 'cancel',
+  'joinWaitlist', 'myWaitlist', 'acceptOffer', 'declineOffer', 'leaveWaitlist',
 ]);
 
 const mockApi = createMockApi();
@@ -24,7 +26,7 @@ const httpApi = createHttpApi();
 
 // Route each method to http or mock based on mode + HTTP_BACKED.
 const raw = Object.fromEntries(
-  Object.keys(mockApi).map((name) => {
+  [...new Set([...Object.keys(mockApi), ...Object.keys(httpApi)])].map((name) => {
     const useHttp =
       mode === 'http' ? true :
       mode === 'mock' ? false :
@@ -47,6 +49,21 @@ if (mode !== 'mock' && HTTP_BACKED.has('pay')) {
     return httpApi.pay({ bookingId, paymentToken: token });
   };
 }
+if (mode !== 'mock' && HTTP_BACKED.has('createEvent')) {
+  raw.createEvent = async ({ tiers = [], ...eventData }) => {
+    const event = await httpApi.createEvent(eventData);
+    for (const tier of tiers) {
+      await httpApi.addTicketTier({ eventId: event.id, ...tier });
+    }
+    return httpApi.getEvent(event.id);
+  };
+}
+
+if (mode !== 'mock' && HTTP_BACKED.has('updateEvent')) {
+  raw.updateEvent = ({ id, ...eventData }) =>
+    httpApi.updateEvent({ id, ...eventData });
+}
+
 if (mode !== 'mock' && HTTP_BACKED.has('book')) {
   raw.book = ({ tierId, quantity }) => httpApi.book({ tierId, quantity });
 }
@@ -55,9 +72,17 @@ const check = (fn, schema) => async (...args) => schema.parse(await fn(...args))
 
 export const api = {
   ...raw,
-  me: async () => { const u = await raw.me(); return u ? userSchema.parse(u) : null; },
-  login: check(raw.login, userSchema),
-  signup: check(raw.signup, userSchema),
+  me: async () => { const result = await raw.me(); const user = result?.user ?? result; return user ? userSchema.parse(user) : null; },
+  login: async (credentials) => {
+    const result = await raw.login(credentials);
+    if (result?.token) localStorage.setItem('authToken', result.token);
+    return userSchema.parse(result?.user ?? result);
+  },
+  signup: async (details) => {
+    const result = await raw.signup(details);
+    if (result?.token) localStorage.setItem('authToken', result.token);
+    return userSchema.parse(result?.user ?? result);
+  },
   listEvents: check(raw.listEvents, z.array(eventSchema)),
   getEvent: check(raw.getEvent, eventSchema),
   book: check(raw.book, bookingSchema),

@@ -52,12 +52,13 @@ function Bookings() {
   }
 
   if (isPending) return <Loading />;
+  const visibleBookings = bookings.filter((b) => !['CANCELLED', 'CHECKED_IN'].includes(b.status));
   return (
     <section aria-labelledby="bk">
       <h2 id="bk">Bookings</h2>
       <ErrorNotice error={error} />
-      {bookings.length === 0 && <p className="notice">No bookings yet. <Link to="/events">Find an event</Link></p>}
-      {bookings.map((b) => (
+      {visibleBookings.length === 0 && <p className="notice">No bookings yet. <Link to="/events">Find an event</Link></p>}
+      {visibleBookings.map((b) => (
         <article key={b.id} className="card">
           <h3>{b.eventTitle} <span className={`tag ${b.status === 'PAID' ? 'ok' : b.status === 'PENDING_PAYMENT' ? 'warn' : 'bad'}`}>{b.status.replace('_', ' ').toLowerCase()}</span></h3>
           <p>{b.quantity} × {b.tierName} · {formatNaira(b.totalKobo)} · ref {b.ref}</p>
@@ -75,24 +76,117 @@ function Bookings() {
 function WaitRow({ entry }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const dialogRef = useRef(null);
+  const [action, setAction] = useState(null);
   const { label, expired } = useCountdown(entry.offer?.expiresAt, entry.offer?.serverNow);
-  useEffect(() => { if (entry.status === 'OFFERED' && expired) qc.invalidateQueries({ queryKey: ['waitlist'] }); }, [entry.status, expired, qc]);
-  const accept = useMutation({ mutationFn: () => api.acceptOffer({ entryId: entry.id }), onSuccess: (b) => { qc.invalidateQueries({ queryKey: ['waitlist'] }); navigate(`/checkout/${b.id}`); }, onError: () => qc.invalidateQueries({ queryKey: ['waitlist'] }) });
-  const decline = useMutation({ mutationFn: () => api.declineOffer({ entryId: entry.id }), onSettled: () => qc.invalidateQueries({ queryKey: ['waitlist'] }) });
+
+  useEffect(() => {
+    if (entry.status === 'OFFERED' && expired) {
+      qc.invalidateQueries({ queryKey: ['waitlist'] });
+    }
+  }, [entry.status, expired, qc]);
+
+  useEffect(() => {
+    if (action) dialogRef.current?.showModal();
+  }, [action]);
+
+  const accept = useMutation({
+    mutationFn: () => api.acceptOffer({ entryId: entry.id }),
+    onSuccess: (b) => {
+      qc.invalidateQueries({ queryKey: ['waitlist'] });
+      navigate(`/checkout/${b.id}`);
+    },
+    onError: () => qc.invalidateQueries({ queryKey: ['waitlist'] })
+  });
+
+  const leave = useMutation({
+    mutationFn: () => api.leaveWaitlist({ entryId: entry.id }),
+    onSuccess: () => {
+      dialogRef.current?.close();
+      setAction(null);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['waitlist'] })
+  });
+
+  const decline = useMutation({
+    mutationFn: () => api.declineOffer({ entryId: entry.id }),
+    onSuccess: () => {
+      dialogRef.current?.close();
+      setAction(null);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['waitlist'] })
+  });
+
   const offered = entry.status === 'OFFERED' && !expired;
+  const waiting = entry.status === 'WAITING';
+  const pending = accept.isPending || leave.isPending || decline.isPending;
+
+  function confirmAction() {
+    if (action === 'leave') leave.mutate();
+    if (action === 'decline') decline.mutate();
+  }
+
   return (
     <article className="card">
       <h3>{entry.eventTitle} · {entry.tierName}</h3>
-      {entry.status === 'WAITING' && <p role="status">You are <strong>#{entry.position}</strong> in line. We'll offer you a seat when one frees up.</p>}
+      {waiting && <p role="status">You are <strong>#{entry.position}</strong> in line. We'll offer you a seat when one frees up.</p>}
       {offered && <p role="status">A seat is yours for <strong className="timer">{label}</strong>. After that it goes to the next person.</p>}
       {(entry.status === 'EXPIRED' || (entry.status === 'OFFERED' && expired)) && <p className="notice bad" role="status">Your offer ran out of time and passed to the next person.</p>}
-      <ErrorNotice error={accept.error ?? decline.error} />
-      {offered && (
+
+      <ErrorNotice error={accept.error ?? leave.error ?? decline.error} />
+
+      <div className="row">
+        {offered && (
+          <button className="btn" onClick={() => accept.mutate()} disabled={pending}>
+            {accept.isPending ? 'Claiming…' : 'Take the seat'}
+          </button>
+        )}
+        <button
+          className="btn ghost"
+          onClick={() => setAction('leave')}
+          disabled={!waiting || pending}
+        >
+          Leave Waitlist
+        </button>
+        <button
+          className="btn ghost"
+          onClick={() => setAction('decline')}
+          disabled={!offered || pending}
+        >
+          Decline Offered Seat
+        </button>
+      </div>
+
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="waitlist-action-title"
+        onClose={() => setAction(null)}
+      >
+        <h2 id="waitlist-action-title">
+          {action === 'leave' ? 'Leave this waitlist?' : 'Decline this offered seat?'}
+        </h2>
+        <p>
+          {action === 'leave'
+            ? 'You will be removed from this waiting queue. You will not receive a seat offer unless you join again.'
+            : 'Your offered seat will be released to the next eligible person in the waitlist.'}
+        </p>
         <div className="row">
-          <button className="btn" onClick={() => accept.mutate()} disabled={accept.isPending || decline.isPending}>{accept.isPending ? 'Claiming…' : 'Take the seat'}</button>
-          <button className="btn ghost" onClick={() => decline.mutate()} disabled={accept.isPending || decline.isPending}>No thanks</button>
+          <button
+            className="btn ghost"
+            onClick={() => dialogRef.current?.close()}
+            disabled={pending}
+          >
+            Keep my place
+          </button>
+          <button
+            className="btn bad"
+            onClick={confirmAction}
+            disabled={pending || !action}
+          >
+            {pending ? 'Please wait…' : action === 'leave' ? 'Confirm Leave' : 'Confirm Decline'}
+          </button>
         </div>
-      )}
+      </dialog>
     </article>
   );
 }
@@ -101,12 +195,14 @@ function Waitlist() {
   // Poll so position and offers update without a refresh.
   const { data, isPending, error } = useQuery({ queryKey: ['waitlist'], queryFn: api.myWaitlist, refetchInterval: 5000 });
   if (isPending) return <Loading />;
+  const entries = Array.isArray(data) ? data : [];
+  const visibleEntries = entries.filter((w) => ['WAITING', 'OFFERED'].includes(w.status));
   return (
     <section aria-labelledby="wl">
       <h2 id="wl">Waitlists</h2>
       <ErrorNotice error={error} />
-      {data.length === 0 && <p className="muted">You're not on any waitlist. Sold-out events show a "Join waitlist" button.</p>}
-      {data.map((w) => <WaitRow key={w.id} entry={w} />)}
+      {visibleEntries.length === 0 && <p className="muted">You're not on any waitlist. Sold-out events show a "Join waitlist" button.</p>}
+      {visibleEntries.map((w) => <WaitRow key={w.id} entry={w} />)}
     </section>
   );
 }

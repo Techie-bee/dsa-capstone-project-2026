@@ -27,27 +27,21 @@ export function createMockPaymentGateway() {
       return { status: "declined" };
     },
 
-    async refund({ transactionId, amountCents, idempotencyKey }) {
+    async refund({ transactionId, amountCents }) {
       if (
         typeof transactionId !== "string" ||
-        !transactionId ||
+        !transactionId.trim() ||
         !Number.isSafeInteger(amountCents) ||
-        amountCents < 0 ||
-        typeof idempotencyKey !== "string" ||
-        !idempotencyKey
+        amountCents < 0
       ) {
         throw new TypeError("Invalid refund details");
       }
 
-      if (refunds.has(idempotencyKey)) {
-        return refunds.get(idempotencyKey);
-      }
-
-      const result = {
+      return {
         status: "succeeded",
-        refundTransactionId: amountCents === 0
-          ? null
-          : `refund_${randomUUID()}`
+        refundId: `mock_refund_${randomUUID()}`,
+        originalTransactionId: transactionId,
+        amountCents
       };
 
       refunds.set(idempotencyKey, result);
